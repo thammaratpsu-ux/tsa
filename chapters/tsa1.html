@@ -1,0 +1,584 @@
+<h1>TSA 1: พื้นฐานตัวแบบอนุกรมเวลา (Basics)</h1>
+<p class="lede">ความนิ่ง ฟังก์ชันสหสัมพันธ์ในตัว ตัวแบบ AR, MA, ARMA และ ARIMA การทดสอบ unit root และการพยากรณ์</p>
+<p><button class="runall">▶ รันทุกเซลล์ในบทนี้</button></p>
+
+<div class="objectives"><b>จุดประสงค์การเรียนรู้</b>
+<ul>
+<li>อธิบายความนิ่งอย่างเข้มและความนิ่งอย่างอ่อน และประเมินความนิ่งของอนุกรมจากกราฟและ ACF ได้</li>
+<li>ประมาณพารามิเตอร์ของ AR, MA และ ARMA ด้วย <code>arima()</code> และตรวจสอบตัวแบบด้วย residual</li>
+<li>เลือกอันดับของตัวแบบด้วย AIC, BIC และ <code>auto.arima()</code> ได้</li>
+<li>ใช้และตีความการทดสอบ ADF, Phillips–Perron และ KPSS ได้</li>
+<li>พยากรณ์และสร้างช่วงพยากรณ์จากสูตรและจากการจำลองได้</li>
+</ul></div>
+
+<div class="callout"><b>เครื่องหมายของพจน์ MA:</b> คู่มือเขียน \(Y_t-\mu=\epsilon_t+\theta\epsilon_{t-1}\) ซึ่งตรงกับฟังก์ชัน <code>arima()</code>, <code>arima.sim()</code> และ <code>ARMAacf()</code> ของ R จึงใช้ค่า \(\theta\) กับ R ได้โดยไม่ต้องกลับเครื่องหมาย ตำราบางเล่มและซอฟต์แวร์บางตัวใช้เครื่องหมายลบ</div>
+
+<h2>1.1 ข้อมูลอนุกรมเวลา</h2>
+<p><b>อนุกรมเวลา (time series)</b> คือลำดับของค่าสังเกตที่เรียงตามเวลา เช่น log return รายวันของหุ้น หรือดัชนีราคาผู้บริโภค (CPI) รายเดือน โดยทั่วไปสมมติว่าค่าสังเกตมีระยะห่างเท่ากัน ข้อสมมตินี้มักเป็นจริงเพียงโดยประมาณ เช่น log return รายวันมีเฉพาะวันทำการ และเดือนแต่ละเดือนมีจำนวนวันไม่เท่ากัน</p>
+<p><b>กระบวนการสุ่ม (stochastic process)</b> คือลำดับของตัวแปรสุ่ม ใช้เป็นตัวแบบเชิงทฤษฎีของอนุกรมเวลา ในทางกลับกัน อนุกรมเวลาหนึ่งชุดคือตัวอย่างหนึ่งตัวอย่างจากกระบวนการสุ่ม การสมมติให้การแจกแจงบางส่วนไม่เปลี่ยนตามเวลา หรือความนิ่ง ช่วยให้ตัวแบบใช้พารามิเตอร์จำนวนน้อย</p>
+
+<h2>1.2 กระบวนการนิ่ง</h2>
+<p>ผลตอบแทนหุ้นหรือการเปลี่ยนแปลงของอัตราดอกเบี้ยในแต่ละปีมีค่าต่างกัน แต่ค่าเฉลี่ย ส่วนเบี่ยงเบนมาตรฐาน และคุณสมบัติทางสถิติอื่นมักใกล้เคียงกัน กระบวนการนิ่งเป็นตัวแบบความน่าจะเป็นของอนุกรมที่มีพฤติกรรมไม่เปลี่ยนตามเวลาเช่นนี้</p>
+<ul>
+<li><b>นิ่งอย่างเข้ม (strictly stationary):</b> การแจกแจงร่วมของ \((Y_1,\dots,Y_n)\) และ \((Y_{1+m},\dots,Y_{n+m})\) เหมือนกันสำหรับทุก \(m\) และ \(n\)</li>
+<li><b>นิ่งอย่างอ่อน (weakly stationary หรือ covariance stationary):</b> กำหนดเฉพาะค่าเฉลี่ย ความแปรปรวน และความแปรปรวนร่วม ดังนี้</li>
+</ul>
+<div class="formula">$$E(Y_t)=\mu,\qquad \operatorname{Var}(Y_t)=\sigma^2,\qquad \operatorname{Cov}(Y_t,Y_s)=\gamma(|t-s|)\quad\text{ทุก } t, s$$</div>
+<p>ความแปรปรวนร่วมจึงขึ้นกับ <b>lag</b> หรือระยะห่างของเวลา \(|t-s|\) เท่านั้น ตัวอย่างเช่น ความแปรปรวนร่วมของ \(Y_2\) กับ \(Y_5\) เท่ากับของ \(Y_7\) กับ \(Y_{10}\) เพราะห่างกันสามหน่วยเวลาเท่ากัน</p>
+<p>\(\gamma(h)\) คือฟังก์ชันความแปรปรวนร่วมในตัว (autocovariance function) มีสมบัติ \(\gamma(h)=\gamma(-h)\) และ \(\gamma(0)=\sigma^2\) ส่วนฟังก์ชันสหสัมพันธ์ในตัว (autocorrelation function: ACF) คือ</p>
+<div class="formula">$$\rho(h)=\operatorname{Corr}(Y_t,Y_{t+h})=\frac{\gamma(h)}{\gamma(0)}$$</div>
+<p>อนุกรมทางการเงินจำนวนมากไม่นิ่ง แต่ผลต่างของอนุกรม ซึ่งอาจแปลงด้วย log ก่อน มักใกล้เคียงกับความนิ่ง ข้อดีของความนิ่งคือทุก \(Y_t\) มีค่าคาดหมาย \(\mu\) เดียวกัน จึงประมาณ \(\mu\) ด้วย \(\bar Y\) ได้แม่นยำ หากแต่ละ \(Y_t\) มีค่าคาดหมาย \(\mu_t\) ของตนเอง จะเหลือค่าสังเกตเพียงค่าเดียวสำหรับประมาณ \(\mu_t\)</p>
+<div class="callout"><b>การตรวจด้วยกราฟ:</b> อนุกรมนิ่งแกว่งรอบระดับคงที่ เรียกว่า <b>mean-reversion</b> ถ้าอนุกรมเคลื่อนออกไปโดยไม่กลับมายังระดับเดิมซ้ำ ๆ ไม่ควรใช้ตัวแบบของกระบวนการนิ่ง การตรวจด้วยกราฟไม่ให้ข้อสรุปที่แน่นอน จึงใช้ร่วมกับ ACF และการทดสอบในหัวข้อ 1.10</div>
+
+<h3>ตัวอย่าง: อัตราเงินเฟ้อและการเปลี่ยนแปลงของอัตราเงินเฟ้อ</h3>
+<p>ข้อมูล <code>Mishkin</code> คอลัมน์ที่ 1 คืออัตราเงินเฟ้อหนึ่งเดือนของสหรัฐฯ (ร้อยละต่อปี) อนุกรมเดิมอาจไม่กลับสู่ค่าเฉลี่ย หรืออาจกลับสู่ค่าประมาณ 4% อย่างช้า ๆ ส่วนผลต่างอันดับหนึ่งแกว่งรอบศูนย์อย่างชัดเจน</p>
+<div class="rcell" data-title="Example 1.1 อัตราเงินเฟ้อและผลต่างอันดับหนึ่ง" data-h="520"><textarea>
+data(Mishkin, package = "Ecdat")
+infl <- Mishkin[, 1]            # เก็บเป็น ts เพื่อให้แกนเวลาถูกต้อง
+y <- as.vector(infl)
+par(mfrow = c(2, 1), mar = c(4, 4, 3, 1))
+plot(infl, xlab = "Year", ylab = "Inflation rate", main = "(a)")
+abline(h = mean(infl), lty = 2, col = "red")
+plot(diff(infl), xlab = "Year", ylab = "Change in rate", main = "(b)")
+abline(h = 0, lty = 2, col = "red")
+</textarea></div>
+
+<h3>ตัวอย่าง: จำนวนผู้โดยสารสายการบิน</h3>
+<p>ข้อมูล <code>AirPassengers</code> คือจำนวนผู้โดยสารระหว่างประเทศรายเดือน ค.ศ. 1949–1960 แสดงความไม่นิ่งสามแบบ ได้แก่ แนวโน้มเพิ่มขึ้น ความผันแปรตามฤดูกาลที่สูงในฤดูร้อนและต่ำในฤดูหนาว และขนาดการแกว่งตามฤดูกาลที่เพิ่มขึ้นตามเวลา</p>
+<div class="rcell" data-title="Example 1.2 AirPassengers" data-h="360"><textarea>
+plot(AirPassengers, xlab = "Time", ylab = "Passengers (thousands)")
+</textarea></div>
+
+<h3>White noise</h3>
+<p>White noise เป็นกระบวนการนิ่งที่ง่ายที่สุด แบ่งตามความเข้มของข้อสมมติดังนี้</p>
+<table class="t">
+<tr><th>ชนิด</th><th>ข้อสมมติ</th></tr>
+<tr><td>weak WN\((\mu,\sigma^2)\)</td><td>ค่าเฉลี่ยและความแปรปรวนคงที่ และ \(\operatorname{Cov}(Y_t,Y_s)=0\) เมื่อ \(t\ne s\)</td></tr>
+<tr><td>i.i.d. WN\((\mu,\sigma^2)\)</td><td>เป็นอิสระกันและมีการแจกแจงเดียวกัน</td></tr>
+<tr><td>Gaussian WN</td><td>i.i.d. และแจกแจงปกติ</td></tr>
+<tr><td>\(t_\nu\) WN</td><td>i.i.d. และแจกแจง \(t\) ที่มี \(\nu\) degrees of freedom</td></tr>
+</table>
+<p>weak white noise นิ่งอย่างอ่อน โดย \(\rho(0)=1\) และ \(\rho(h)=0\) เมื่อ \(h\ne0\) ส่วน i.i.d. white noise นิ่งอย่างเข้ม i.i.d. white noise ที่มีความแปรปรวนจำกัดเป็น weak white noise เสมอ แต่ในทางกลับกันไม่จริง ถ้าไม่ระบุค่าเฉลี่ยให้ถือว่า \(\mu=0\)</p>
+
+<h3>การพยากรณ์ white noise</h3>
+<p>ค่าในอดีตของ i.i.d. white noise ไม่มีสารสนเทศเกี่ยวกับอนาคต ค่าพยากรณ์ที่ดีที่สุดจึงเป็นค่าเฉลี่ยของกระบวนการ</p>
+<div class="formula">$$E(Y_{t+h}\mid Y_1,\dots,Y_t)=\mu\qquad\text{ทุก } h\ge1$$</div>
+<p>สำหรับ weak white noise สมการนี้อาจไม่จริง แต่ \(\mu\) ยังเป็นตัวพยากรณ์เชิงเส้นที่ดีที่สุด (best linear predictor)</p>
+
+<h2>1.3 การประมาณพารามิเตอร์ของกระบวนการนิ่ง</h2>
+<p>ประมาณ \(\mu\) และ \(\sigma^2\) ด้วยค่าเฉลี่ยและความแปรปรวนของตัวอย่าง และประมาณ \(\gamma(h)\) ด้วย</p>
+<div class="formula">$$\hat\gamma(h)=n^{-1}\sum_{t=1}^{n-h}(Y_{t+h}-\bar Y)(Y_t-\bar Y),\qquad \hat\rho(h)=\frac{\hat\gamma(h)}{\hat\gamma(0)}$$</div>
+<p>ความนิ่งทำให้ใช้คู่ข้อมูลที่ห่างกัน \(h\) หน่วยเวลาได้ทั้ง \(n-h\) คู่ ตำราบางเล่มหารด้วย \(n-h\) แทน \(n\) ซึ่งให้ผลต่างกันน้อยเมื่อ \(n\) ใหญ่และ \(h\) เล็กเมื่อเทียบกับ \(n\)</p>
+
+<h3>กราฟ ACF และการทดสอบ Ljung–Box</h3>
+<p>กราฟ ACF แสดงขอบเขตการทดสอบ (test bounds) ของสมมติฐานว่าสัมประสิทธิ์สหสัมพันธ์ในตัวแต่ละค่าเป็นศูนย์ที่ระดับ 0.05 แม้ค่าจริงเป็นศูนย์ทุก lag ก็คาดว่าจะมีประมาณ 1 ใน 20 ค่าอยู่นอกขอบเขตโดยบังเอิญ การทดสอบ <b>Ljung–Box</b> ทดสอบหลายค่าพร้อมกัน</p>
+<div class="formula">$$H_0:\rho(1)=\rho(2)=\cdots=\rho(K)=0$$</div>
+<p>ถ้าปฏิเสธ \(H_0\) สรุปว่ามีสหสัมพันธ์ในตัวอย่างน้อยหนึ่งค่าที่ไม่เป็นศูนย์ ฟังก์ชัน <code>Box.test()</code> เรียก \(K\) ว่า <code>lag</code></p>
+<div class="rcell" data-title="Example 1.3 ACF ของอัตราเงินเฟ้อและผลต่าง" data-h="360"><textarea>
+y <- as.vector(Mishkin[, 1])
+par(mfrow = c(1, 2))
+acf(y, main = "(a) inflation rate")
+acf(diff(y), main = "(b) change in rate")
+Box.test(diff(y), lag = 10, type = "Ljung-Box")
+</textarea></div>
+<p>ACF ในรูป (a) ลดลงสู่ศูนย์ช้า เป็นสัญญาณของความไม่นิ่ง หรือของกระบวนการนิ่งที่มีความจำยาว (long memory ดู TSA 2 หัวข้อ 2.5) ACF ในรูป (b) ลดลงเร็ว แสดงว่าอนุกรมผลต่างนิ่ง ค่าสถิติ Ljung–Box เท่ากับ 79.92 และ p-value เท่ากับ \(5.2\times10^{-13}\) จึงปฏิเสธสมมติฐานว่าอนุกรมผลต่างเป็น white noise</p>
+<p>กระบวนการนิ่งทั่วไปยังมีพารามิเตอร์ \(\rho(1),\rho(2),\dots\) จำนวนอนันต์ ตัวแบบ ARIMA จำกัดจำนวนพารามิเตอร์ให้น้อย</p>
+
+<h2>1.4 กระบวนการ AR(1)</h2>
+<p>ให้ \(\epsilon_1,\epsilon_2,\dots\) เป็น weak WN\((0,\sigma_\epsilon^2)\) กระบวนการ AR(1) คือ</p>
+<div class="formula">$$Y_t-\mu=\phi(Y_{t-1}-\mu)+\epsilon_t \quad\Longleftrightarrow\quad Y_t=(1-\phi)\mu+\phi Y_{t-1}+\epsilon_t$$</div>
+<p>พจน์ \(\phi(Y_{t-1}-\mu)\) แทนการป้อนกลับ (feedback) ของอดีตเข้าสู่ค่าปัจจุบัน ค่า \(|\phi|\) ที่มากขึ้นหมายถึงการป้อนกลับที่มากขึ้น ถ้า \(\phi=0\) กระบวนการเป็น white noise ในงานด้านการเงิน \(\epsilon_t\) แทนผลของสารสนเทศใหม่ ณ เวลา \(t\) ซึ่งคาดการณ์ล่วงหน้าไม่ได้ รูปแบบที่สองคือตัวแบบการถดถอยเชิงเส้นของกระบวนการบนค่าในอดีตของตนเอง จึงเรียกว่า autoregression</p>
+<p>ถ้ากระบวนการนิ่ง \(\sigma_Y^2=\phi^2\sigma_Y^2+\sigma_\epsilon^2\) ซึ่งบังคับให้ \(|\phi|&lt;1\) เมื่อแทนค่าซ้ำจะได้รูปแบบ MA อันดับอนันต์</p>
+<div class="formula">$$Y_t=\mu+\epsilon_t+\phi\epsilon_{t-1}+\phi^2\epsilon_{t-2}+\cdots=\mu+\sum_{h=0}^{\infty}\phi^h\epsilon_{t-h}$$</div>
+<p>น้ำหนักของอดีตที่ห่างไกลมีค่าน้อยมาก เช่น เมื่อ \(\phi=0.5\) น้ำหนัก \(\phi^{10}=0.00098\)</p>
+
+<h3>คุณสมบัติของ AR(1) ที่นิ่ง</h3>
+<div class="formula">$$E(Y_t)=\mu,\qquad \gamma(0)=\frac{\sigma_\epsilon^2}{1-\phi^2},\qquad \gamma(h)=\phi^{|h|}\frac{\sigma_\epsilon^2}{1-\phi^2},\qquad \rho(h)=\phi^{|h|}$$</div>
+<p>สูตรเหล่านี้ใช้ได้เฉพาะ AR(1) ที่ \(|\phi|&lt;1\) ต้องแยก \(\sigma_\epsilon^2\) ซึ่งเป็นความแปรปรวนของ white noise ออกจาก \(\gamma(0)\) ซึ่งเป็นความแปรปรวนของ \(Y_t\) ACF ของ AR(1) ขึ้นกับพารามิเตอร์ตัวเดียวและมีรูปแบบจำกัด คือลดลงแบบเรขาคณิต และสลับเครื่องหมายเมื่อ \(\phi&lt;0\) ถ้า ACF ของข้อมูลไม่มีลักษณะนี้ ต้องเพิ่มพจน์ AR หรือใช้ตัวแบบ MA หรือ ARMA</p>
+<p>ปรับค่า \(\phi\) ด้านล่าง กรณี \(\phi=1\) เป็น random walk และ \(\phi>1\) มีพฤติกรรมแบบระเบิด (explosive) White noise ชุดเดียวกันใช้กับทุกค่า \(\phi\)</p>
+<div class="rcell" data-title="สำรวจ AR(1)" data-h="380" data-params='[{"name":"phi","label":"φ","min":-0.99,"max":1.02,"step":0.01,"value":0.95}]'><textarea>
+phi <- {{phi}}
+set.seed(8716); e <- rnorm(200)
+x <- as.numeric(filter(e, phi, method = "recursive"))   # Y_t = phi*Y_{t-1} + e_t, mu = 0
+par(mfrow = c(1, 2))
+plot(x, type = "l", xlab = "t", ylab = expression(Y[t]), main = paste("phi =", phi))
+abline(h = 0, lty = 2)
+if (abs(phi) < 1) {
+  plot(0:15, phi^(0:15), type = "h", lwd = 3, ylim = c(-1, 1), xlab = "h", ylab = "rho(h)",
+       main = "Theoretical ACF")
+  abline(h = 0); cat("gamma(0) / sigma_eps^2 =", round(1/(1 - phi^2), 3), "\n")
+} else { plot.new(); title("Nonstationary: no ACF") }
+</textarea></div>
+
+<h3>การลู่เข้าสู่การแจกแจงนิ่ง</h3>
+<p>ถ้าค่าเริ่มต้น \(Y_0\) ไม่ได้มาจากการแจกแจงนิ่ง กระบวนการจะไม่นิ่ง แต่ลู่เข้าสู่การแจกแจงนิ่งเมื่อ \(t\to\infty\) โดยต้องสมมติว่า \(Y_0\) มีค่าเฉลี่ยและความแปรปรวนจำกัด</p>
+<div class="formula">$$E(Y_t)=\mu+\phi^t\{E(Y_0)-\mu\}$$</div>
+<div class="rcell" data-title="ค่าเริ่มต้นห่างจากค่าเฉลี่ย: Y₀ = 20, μ = 0" data-h="360" data-params='[{"name":"phi","label":"φ","min":0,"max":0.99,"step":0.01,"value":0.8}]'><textarea>
+phi <- {{phi}}
+set.seed(2)
+Y <- replicate(30, { v <- numeric(61); v[1] <- 20
+  for (t in 2:61) v[t] <- phi*v[t-1] + rnorm(1); v })
+matplot(0:60, Y, type = "l", lty = 1, col = "grey70", xlab = "t", ylab = expression(Y[t]))
+lines(0:60, 20*phi^(0:60), col = "red", lwd = 3)
+legend("topright", c("30 simulated paths", "E(Y_t)"), col = c("grey70", "red"), lwd = c(1, 3))
+</textarea></div>
+
+<h3>AR(1) ที่ไม่นิ่ง</h3>
+<ul>
+<li><b>Random walk (\(\phi=1\)):</b> \(Y_t=Y_0+\epsilon_1+\cdots+\epsilon_t\) ได้ \(E(Y_t\mid Y_0)=Y_0\) และ \(\operatorname{Var}(Y_t\mid Y_0)=t\sigma_\epsilon^2\) ความแปรปรวนที่เพิ่มขึ้นเชิงเส้นตามเวลาทำให้กระบวนการเคลื่อนออกห่างจากค่าเริ่มต้นนานขึ้นเรื่อย ๆ และไม่กลับสู่ค่าเฉลี่ย</li>
+<li><b>กรณี \(|\phi|&gt;1\):</b> กระบวนการมีพฤติกรรมแบบระเบิด</li>
+</ul>
+<p>กราฟของ \(\phi=0.98\) และ \(\phi=1\) คล้ายกันมากแม้กรณีแรกนิ่งและกรณีหลังไม่นิ่ง ต้องใช้อนุกรมที่ยาวขึ้นจึงแยกสองกรณีได้ชัดเจน</p>
+
+<h2>1.5 การประมาณ AR(1)</h2>
+<p>ฟังก์ชัน <code>arima()</code> ใช้ maximum likelihood โดยใช้ค่าประมาณจาก conditional least-squares เป็นค่าเริ่มต้นของการหาค่าเหมาะสม สองวิธีนี้ให้ค่าประมาณใกล้เคียงกัน</p>
+<h3>Residual และการตรวจสอบตัวแบบ</h3>
+<div class="formula">$$\hat\epsilon_t=(Y_t-\hat\mu)-\hat\phi(Y_{t-1}-\hat\mu),\qquad t\ge2$$</div>
+<p>Residual ประมาณ white noise \(\epsilon_t\) สหสัมพันธ์ในตัวของ residual เป็นหลักฐานว่าตัวแบบ AR(1) ไม่เหมาะสม ตัวอย่างเช่น ถ้าตัวแบบจริงคือ AR(2) แต่ปรับด้วย AR(1) และ \(\phi^*\) คือค่าคาดหมายของ \(\hat\phi\) จะได้</p>
+<div class="formula">$$\hat\epsilon_t\approx(\phi_1-\phi^*)(Y_{t-1}-\mu)+\phi_2(Y_{t-2}-\mu)+\epsilon_t$$</div>
+<p>พจน์ \(\phi_2(Y_{t-2}-\mu)\) ที่เหลืออยู่ทำให้ residual มีสหสัมพันธ์ในตัว</p>
+<div class="callout">เมื่อใช้ <code>Box.test()</code> กับ residual ต้องกำหนด <code>fitdf</code> เท่ากับจำนวนสัมประสิทธิ์ AR และ MA ที่ประมาณ เพื่อปรับ degrees of freedom R ไม่ปรับให้โดยอัตโนมัติ สำหรับ AR(1) ใช้ <code>fitdf = 1</code></div>
+
+<h3>ตัวอย่าง: log return รายวันของหุ้น BMW</h3>
+<p>ข้อมูล <code>bmw</code> มี 6,146 ค่า ตั้งแต่มกราคม 1973 ถึงกรกฎาคม 1996</p>
+<div class="rcell" data-title="Example 1.4 BMW: กราฟ ACF และ AR(1)" data-h="560"><textarea>
+data(bmw, package = "evir")
+layout(rbind(c(1, 1), c(2, 3)))
+plot(bmw_date, bmw, type = "l", xlab = "", ylab = "log return", main = "(a)")
+acf(bmw, lag.max = 20, main = "(b)")
+qqnorm(bmw, main = "(c)", pch = 20, cex = 0.5); qqline(bmw, col = "red")
+Box.test(bmw, lag = 5, type = "Ljung-Box")
+fitAR1 <- arima(bmw, order = c(1, 0, 0))
+print(fitAR1)
+</textarea></div>
+<p>p-value ของ Ljung–Box เท่ากับ \(1.46\times10^{-8}\) อนุกรมจึงมีสหสัมพันธ์ในตัว ค่าประมาณ \(\hat\phi=0.081\) มีค่า 6.4 เท่าของ standard error จึงมีนัยสำคัญทางสถิติ แต่ \(\phi\) ที่มีขนาดเล็กหมายความว่าการพยากรณ์ผลตอบแทนวันถัดไปมีความแม่นยำต่ำ และกำไรที่อาจได้อาจน้อยกว่าต้นทุนการซื้อขาย</p>
+<div class="rcell" data-title="Example 1.4 (ต่อ) Residual ของ AR(1)" data-h="360"><textarea>
+res <- residuals(fitAR1)
+sapply(c(5, 10, 15, 20), function(L)
+  c(lag = L, p.value = Box.test(res, lag = L, type = "Ljung-Box", fitdf = 1)$p.value))
+par(mfrow = c(1, 2))
+acf(res, lag.max = 20, main = "ACF of residuals")
+qqnorm(res, main = "Normal plot of residuals", pch = 20, cex = 0.5); qqline(res, col = "red")
+</textarea></div>
+<p>ที่ lag 5 ได้ p-value 0.143 จึงไม่พบหลักฐานของสหสัมพันธ์ในตัวที่ lag ต่ำ ที่ lag 10, 15 และ 20 ได้ p-value 0.041, 0.045 และ 0.004 ขนาดตัวอย่าง 6,146 ทำให้สหสัมพันธ์ขนาดเล็กมากมีนัยสำคัญทางสถิติได้ ความสำคัญในทางปฏิบัติจึงมีน้อย ตัวแบบ AR(1) เพียงพอสำหรับข้อมูลนี้ แต่ residual ยังแสดงการเกาะกลุ่มของความผันผวน (volatility clustering) และหางหนา (heavy tails) ซึ่งศึกษาใน TSA 3</p>
+
+<h3>ตัวอย่าง: AR(1) กับอัตราเงินเฟ้อ</h3>
+<div class="rcell" data-title="Example 1.5 AR(1) ไม่เพียงพอสำหรับอัตราเงินเฟ้อ" data-h="340"><textarea>
+y <- as.vector(Mishkin[, 1])
+fit <- arima(y, order = c(1, 0, 0))
+Box.test(fit$resid, type = "Ljung", lag = 24, fitdf = 1)
+par(mfrow = c(1, 2)); acf(y, main = "Inflation rate")
+acf(fit$resid, main = "Residuals from AR(1)")
+</textarea></div>
+<p>ค่าสถิติเท่ากับ 138.58 และ p-value น้อยกว่า \(2.2\times10^{-16}\) ตัวแบบ AR(1) จึงไม่เพียงพอ และไม่เหมาะกับอนุกรมผลต่างด้วยเช่นกัน</p>
+
+<h3>Maximum likelihood และ conditional least-squares</h3>
+<p>AR(1) เป็น Markov process คือการแจกแจงแบบมีเงื่อนไขของ \(Y_t\) เมื่อทราบอดีตทั้งหมดขึ้นกับ \(Y_{t-1}\) เท่านั้น เมื่อ \(\epsilon_t\) เป็น Gaussian white noise จะได้ \(Y_1\sim N\{\mu,\sigma_\epsilon^2/(1-\phi^2)\}\) และ \(Y_t\mid Y_{t-1}\sim N\{\mu+\phi(Y_{t-1}-\mu),\sigma_\epsilon^2\}\) ฟังก์ชันภาวะน่าจะเป็นคือ</p>
+<div class="formula">$$f(Y_1)\prod_{t=2}^{n}\frac{1}{\sqrt{2\pi}\,\sigma_\epsilon}\exp\left(-\frac{[Y_t-\{\mu+\phi(Y_{t-1}-\mu)\}]^2}{2\sigma_\epsilon^2}\right)$$</div>
+<p>MLE ทำให้ฟังก์ชันนี้มีค่าสูงสุด ถ้าตัด \(f(Y_1)\) ออกจะได้ตัวประมาณ conditional least-squares ซึ่งทำให้ \(\sum_{t=2}^n[Y_t-\{\mu+\phi(Y_{t-1}-\mu)\}]^2\) มีค่าต่ำสุด</p>
+<div class="rcell" data-title="เปรียบเทียบ ML, CSS และการถดถอย" data-h="200"><textarea>
+f_ml  <- arima(y, order = c(1, 0, 0), method = "ML")
+f_css <- arima(y, order = c(1, 0, 0), method = "CSS")
+f_lm  <- lm(y[-1] ~ y[-length(y)])
+rbind(ML = coef(f_ml), CSS = coef(f_css),
+      OLS = c(coef(f_lm)[2], coef(f_lm)[1]/(1 - coef(f_lm)[2])))
+</textarea></div>
+
+<h2>1.6 ตัวแบบ AR(p)</h2>
+<p>AR(p) ให้ค่าปัจจุบันขึ้นกับค่าในอดีต \(p\) ค่าล่าสุด</p>
+<div class="formula">$$Y_t-\mu=\phi_1(Y_{t-1}-\mu)+\cdots+\phi_p(Y_{t-p}-\mu)+\epsilon_t\quad\Longleftrightarrow\quad Y_t=\beta_0+\phi_1Y_{t-1}+\cdots+\phi_pY_{t-p}+\epsilon_t$$</div>
+<p>โดย \(\beta_0=\{1-(\phi_1+\cdots+\phi_p)\}\mu\) เรียกว่า constant หรือ intercept สำหรับกระบวนการนิ่ง \(1-(\phi_1+\cdots+\phi_p)>0\) ดังนั้น \(\mu=0\) ก็ต่อเมื่อ \(\beta_0=0\) Residual คือ \(\hat\epsilon_t=Y_t-(\hat\beta_0+\hat\phi_1Y_{t-1}+\cdots+\hat\phi_pY_{t-p})\) สำหรับ \(t\ge p+1\)</p>
+<div class="callout warn">ฟังก์ชัน <code>arima()</code> รายงานค่าเฉลี่ย \(\hat\mu\) ภายใต้ชื่อ <code>intercept</code> ไม่ใช่ \(\hat\beta_0\)</div>
+<p>ACF ของ AR(p) เมื่อ \(p>1\) มีรูปแบบหลากหลายกว่า AR(1) และคำนวณได้ด้วย <code>ARMAacf()</code></p>
+<div class="rcell" data-title="ACF ของ AR(2) สามกระบวนการ" data-h="380"><textarea>
+P <- rbind(c(0.5, -0.3), c(0.5, 0.15), c(0.15, 0.8))
+A <- apply(P, 1, function(p) ARMAacf(ar = p, lag.max = 10))
+matplot(0:10, A, type = "b", pch = c(8, 1, 4), lty = 1, col = 1:3, ylim = c(-0.5, 1),
+        xlab = "lag", ylab = "ACF", main = "ACF of three AR(2) processes")
+abline(h = 0)
+legend("topright", apply(P, 1, paste, collapse = ", "), pch = c(8, 1, 4), col = 1:3)
+</textarea></div>
+
+<h3>ตัวอย่าง: AR(p) กับการเปลี่ยนแปลงของอัตราเงินเฟ้อ</h3>
+<p>AR มักต้องใช้ \(p\) ขนาดใหญ่ เซลล์นี้คำนวณ AIC และ BIC ของ \(p=1,\dots,12\) คู่มือคำนวณถึง \(p=20\) ถ้าต้องการผลเท่ากัน ให้แก้ค่า <code>pmax</code> เป็น 20 ซึ่งใช้เวลาคำนวณนานขึ้น</p>
+<div class="rcell" data-title="Example 1.6 AIC และ BIC ของ AR(p)" data-h="380"><textarea>
+dy <- diff(y)
+pmax <- 12
+ic <- t(sapply(1:pmax, function(p) { f <- arima(dy, order = c(p, 0, 0)); c(AIC(f), BIC(f)) }))
+matplot(1:pmax, ic, type = "b", pch = c(8, 1), lty = 1:2, col = 1:2, xlab = "p",
+     ylab = "criterion")
+legend("topright", c("AIC", "BIC"), pch = c(8, 1), lty = 1:2, col = 1:2)
+c(BIC_min_p = which.min(ic[, 2]))
+auto.arima(dy, max.p = 20, max.q = 0, d = 0, ic = "aic")
+auto.arima(dy, max.p = 20, max.q = 0, d = 0, ic = "bic")
+</textarea></div>
+<p>ค่าต่ำสุดเฉพาะที่แรกของ AIC อยู่ที่ \(p=8\) และของ BIC อยู่ที่ \(p=6\) ตัวแบบ AR จึงใช้พารามิเตอร์มากสำหรับข้อมูลนี้ ตัวแบบ MA หรือ ARMA ประหยัดพารามิเตอร์กว่า</p>
+
+<h3>ตัวอย่าง: AR(p) กับอัตราเงินเฟ้อ</h3>
+<p>เนื่องจากยังไม่แน่ชัดว่าอัตราเงินเฟ้อนิ่งหรือไม่ จึงอาจปรับ AR(p) กับอนุกรมเดิม คู่มือรายงานว่า BIC เลือก \(p=2\) และ AIC เลือก \(p=7\)</p>
+<div class="rcell" data-title="Example 1.7 AR(7) ของอัตราเงินเฟ้อ" data-h="520"><textarea>
+auto.arima(y, max.p = 20, max.q = 0, d = 0, ic = "bic")
+fit7 <- arima(y, order = c(7, 0, 0)); fit7
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+plot(infl, ylab = "Inflation rate", main = "(a)"); acf(y, main = "(b)")
+plot(ts(fit7$resid, start = 1950.083, frequency = 12), ylab = "residual", main = "(c)")
+acf(fit7$resid, main = "(d)")
+</textarea></div>
+
+<h2>1.7 กระบวนการค่าเฉลี่ยเคลื่อนที่ (Moving Average: MA)</h2>
+<p>AR ป้อนค่าในอดีตเข้าสู่ค่าปัจจุบัน จึงมีสหสัมพันธ์ในทุก lag แต่ข้อมูลบางชุดมีสหสัมพันธ์เฉพาะ lag สั้น เช่น การเปลี่ยนแปลงของอัตราเงินเฟ้อมี \(\hat\rho(1)\approx-0.4\) และมีค่าประมาณ 0.1 หรือน้อยกว่าหลังจากนั้น ในกรณีนี้ใช้ MA ซึ่งเขียน \(Y_t\) เป็นค่าเฉลี่ยถ่วงน้ำหนักของ white noise ในอดีต</p>
+<h3>MA(1)</h3>
+<div class="formula">$$Y_t-\mu=\epsilon_t+\theta\epsilon_{t-1}$$</div>
+<div class="formula">$$E(Y_t)=\mu,\quad \operatorname{Var}(Y_t)=\sigma_\epsilon^2(1+\theta^2),\quad \gamma(1)=\theta\sigma_\epsilon^2,\quad \rho(1)=\frac{\theta}{1+\theta^2},\quad \rho(h)=0\ \ (|h|>1)$$</div>
+<div class="rcell" data-title="สำรวจ MA(1)" data-h="360" data-params='[{"name":"theta","label":"θ","min":-1,"max":1,"step":0.05,"value":-0.65}]'><textarea>
+theta <- {{theta}}
+set.seed(5); x <- arima.sim(list(ma = theta), n = 500)
+cat("rho(1) =", round(theta/(1 + theta^2), 4), "\n")
+par(mfrow = c(1, 2))
+plot(0:10, ARMAacf(ma = theta, lag.max = 10), type = "h", lwd = 3, ylim = c(-0.6, 1),
+     xlab = "lag", ylab = "ACF", main = "Theoretical ACF"); abline(h = 0)
+acf(x, lag.max = 10, ylim = c(-0.6, 1), main = "Sample ACF (n = 500)")
+</textarea></div>
+<h3>MA(q)</h3>
+<div class="formula">$$Y_t=\mu+\epsilon_t+\theta_1\epsilon_{t-1}+\cdots+\theta_q\epsilon_{t-q},\qquad \rho(h)=0\ \text{เมื่อ}\ |h|>q$$</div>
+<p>ใน MA(q) ค่าคงที่ของตัวแบบเท่ากับค่าเฉลี่ย \(\mu\) ซึ่งต่างจาก AR(p)</p>
+<div class="rcell" data-title="Example 1.8 MA(q) กับการเปลี่ยนแปลงของอัตราเงินเฟ้อ" data-h="380"><textarea>
+ic <- t(sapply(1:9, function(q) { f <- arima(dy, order = c(0, 0, q)); c(AIC(f), BIC(f)) }))
+matplot(1:9, ic, type = "b", pch = c(8, 1), lty = 1:2, col = 1:2, xlab = "q",
+     ylab = "criterion")
+legend("topleft", c("AIC", "BIC"), pch = c(8, 1), lty = 1:2, col = 1:2)
+c(AIC = which.min(ic[, 1]), BIC = which.min(ic[, 2]))
+fitMA3 <- arima(dy, order = c(0, 0, 3)); fitMA3
+sapply(c(5, 10, 15), function(L) Box.test(fitMA3$resid, lag = L, type = "Ljung",
+     fitdf = 3)$p.value)
+</textarea></div>
+<p>BIC เลือก MA(2) และ AIC เลือก MA(3) ตัวแบบ MA ใช้พารามิเตอร์เพียงสองหรือสามตัว ขณะที่ AR ต้องใช้ถึงหกตัวหรือมากกว่า p-value ของ Ljung–Box สำหรับ MA(3) คือ 0.65, 0.76 และ 0.32</p>
+
+<h2>1.8 กระบวนการ ARMA</h2>
+<h3>Backwards operator</h3>
+<p>ตัวดำเนินการ \(B\) เลื่อนเวลาย้อนหลังหนึ่งหน่วย คือ \(BY_t=Y_{t-1}\) และ \(B^hY_t=Y_{t-h}\) สำหรับค่าคงที่ \(Bc=c\) บางครั้งเรียกว่า lag operator</p>
+<h3>ตัวแบบ ARMA(p, q)</h3>
+<div class="formula">$$(1-\phi_1B-\cdots-\phi_pB^p)(Y_t-\mu)=(1+\theta_1B+\cdots+\theta_qB^q)\epsilon_t$$</div>
+<p>ARMA(0,0) คือ white noise ARMA(p,0) คือ AR(p) และ ARMA(0,q) คือ MA(q)</p>
+<h3>ARMA(1,1)</h3>
+<p>ให้ \(\mu=0\) และ \(Y_t=\phi Y_{t-1}+\theta\epsilon_{t-1}+\epsilon_t\) เมื่อคูณด้วย \(\epsilon_t\) และหาค่าคาดหมาย ได้ \(\operatorname{Cov}(Y_t,\epsilon_t)=\sigma_\epsilon^2\) จากนั้นหาความแปรปรวนและ ACF ได้</p>
+<div class="formula">$$\gamma(0)=\frac{(1+\theta^2+2\phi\theta)\sigma_\epsilon^2}{1-\phi^2},\qquad \rho(1)=\frac{(1+\phi\theta)(\phi+\theta)}{1+\theta^2+2\phi\theta},\qquad \rho(h)=\phi\,\rho(h-1)\ \ (h\ge2)$$</div>
+<p>หลังจาก lag 1 ACF ลดลงด้วยอัตราเดียวกับ AR(1) ที่มี \(\phi\) เท่ากัน</p>
+<div class="rcell" data-title="สำรวจ ARMA(1,1)" data-h="360" data-params='[{"name":"phi","label":"φ","min":-0.95,"max":0.95,"step":0.05,"value":0.9},{"name":"theta","label":"θ","min":-0.95,"max":0.95,"step":0.05,"value":-0.6}]'><textarea>
+phi <- {{phi}}; theta <- {{theta}}
+r1 <- (1 + phi*theta)*(phi + theta)/(1 + theta^2 + 2*phi*theta)
+cat("rho(1): formula =", round(r1, 4), "  ARMAacf =", round(ARMAacf(phi, theta, 1)[2], 4),
+     "\n")
+plot(0:15 - 0.1, ARMAacf(phi, theta, 15), type = "h", lwd = 4, ylim = c(-1, 1), xlab = "lag",
+     ylab = "ACF")
+lines(0:15 + 0.15, phi^(0:15), type = "h", lwd = 2, col = "red"); abline(h = 0)
+legend("bottomright", c("ARMA(1,1)", "AR(1), same phi"), col = 1:2, lwd = c(4, 2))
+</textarea></div>
+<h3>การประมาณพารามิเตอร์ ARMA</h3>
+<p>ใช้ maximum likelihood หรือ conditional least-squares เช่นเดียวกับ AR แต่การคำนวณซับซ้อนกว่าเพราะ \(\epsilon_1,\dots,\epsilon_n\) สังเกตไม่ได้โดยตรง</p>
+<h3>ตัวอย่าง: การเปลี่ยนแปลงของอัตราผลตอบแทนปลอดความเสี่ยง</h3>
+<p>ข้อมูล <code>rf</code> คืออัตราผลตอบแทนปลอดความเสี่ยงรายเดือน ตารางในเซลล์บวก 1290 เข้ากับ AIC และ BIC ทุกค่าเพื่อให้อ่านง่าย</p>
+<div class="rcell" data-title="Example 1.9 ARMA(p, q) ของ diff(rf)" data-h="520"><textarea>
+drf <- diff(rf)
+tab <- expand.grid(q = 0:2, p = 0:2)[, 2:1]
+for (i in 1:9) { f <- arima(drf, order = c(tab$p[i], 0, tab$q[i]))
+  tab$AIC[i] <- AIC(f) + 1290; tab$BIC[i] <- BIC(f) + 1290 }
+round(tab, 2)
+f11 <- arima(drf, order = c(1, 0, 1)); r11 <- residuals(f11)
+layout(rbind(c(1, 2), c(3, 3)))
+acf(as.numeric(r11), lag.max = 20, main = "(a) residual ACF")
+qqnorm(r11, main = "(b) normal plot", pch = 20); qqline(r11, col = "red")
+plot(r11, ylab = "Residual", main = "(c)")
+</textarea></div>
+<p>AIC และ BIC ต่ำสุดที่ ARMA(1,1) โดย MA(2) มีค่าใกล้เคียงมาก Residual ไม่มีสหสัมพันธ์ในตัวที่ lag สั้น แต่มีหางหนาและมีการเกาะกลุ่มของความผันผวน</p>
+
+<h3>Differencing operator</h3>
+<div class="formula">$$\Delta=1-B,\qquad \Delta Y_t=Y_t-Y_{t-1},\qquad \Delta^2Y_t=Y_t-2Y_{t-1}+Y_{t-2}$$</div>
+<div class="formula">$$\Delta^kY_t=(1-B)^kY_t=\sum_{\ell=0}^{k}\binom{k}{\ell}(-1)^\ell\,Y_{t-\ell}$$</div>
+<p>ถ้า \(p_t=\log(P_t)\) เป็น log ของราคา log return คือ \(r_t=\Delta p_t\)</p>
+
+<h2>1.9 กระบวนการ ARIMA</h2>
+<p>\(Y_t\) เป็น ARIMA(p, d, q) ถ้า \(\Delta^dY_t\) เป็น ARMA(p, q) เช่น ถ้า log return เป็น ARMA(p, q) แล้ว log ของราคาเป็น ARIMA(p, 1, q) กระบวนการ ARIMA(p, d, q) นิ่งเฉพาะเมื่อ \(d=0\) random walk คือ ARIMA(0,1,0)</p>
+<p>ตัวผกผันของการหาผลต่างคือการอินทิเกรต (integrating) \(w_t=w_{t_0}+Y_{t_0+1}+\cdots+Y_t\) ซึ่งให้ \(\Delta w_t=Y_t\) กระบวนการที่นิ่งหลังหาผลต่าง \(d\) ครั้งเรียกว่า <b>I(d)</b></p>
+<div class="rcell" data-title="I(0), I(1) และ I(2)" data-h="620"><textarea>
+set.seed(4631)
+y1 <- arima.sim(n = 500, list(ar = 0.4))
+y2 <- cumsum(y1)
+y3 <- cumsum(y2)
+par(mfrow = c(3, 1), mar = c(4, 4, 3, 1))
+plot(y1, ylab = "y1", main = "(a) I(0): AR(1), phi = 0.4")
+plot(y2, type = "l", xlab = "Time", ylab = "y2", main = "(b) I(1)")
+plot(y3, type = "l", xlab = "Time", ylab = "y3", main = "(c) I(2)")
+</textarea></div>
+<p>I(0) แกว่งรอบค่าเฉลี่ย I(1) ไม่มีระดับคงที่และคล้าย random walk ส่วน I(2) มี <b>momentum</b> คือเมื่อเริ่มเคลื่อนที่ขึ้นหรือลงแล้วมักเคลื่อนที่ต่อในทิศทางเดิม ลักษณะนี้บ่งชี้ว่า \(d=2\)</p>
+
+<h3>ตัวอย่าง: ARIMA กับ CPI</h3>
+<p>ข้อมูลคือ CPI ของสหรัฐฯ ที่ปรับฤดูกาลแล้ว รายเดือน มกราคม 1977 ถึงธันวาคม 1987</p>
+<div class="rcell" data-title="Example 1.10 ARIMA(0,2,2) ของ log(CPI)" data-h="620"><textarea>
+lcpi <- log(CPI_IP_level[, "cpi"])
+fitCPI <- arima(lcpi, order = c(0, 2, 2)); fitCPI
+Box.test(residuals(fitCPI), lag = 20, type = "Ljung", fitdf = 2)
+par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
+plot(lcpi, main = "log(CPI)"); acf(as.numeric(lcpi), main = "")
+plot(diff(lcpi), main = "first difference"); acf(as.numeric(diff(lcpi)), main = "")
+plot(diff(lcpi, differences = 2), main = "second difference")
+acf(as.numeric(diff(lcpi, differences = 2)), main = "")
+</textarea></div>
+<p>log(CPI) มี momentum ผลต่างอันดับหนึ่งไม่มี momentum แต่ยังไม่กลับสู่ค่าเฉลี่ย ผลต่างอันดับสองกลับสู่ค่าเฉลี่ย จึงถือว่า log(CPI) เป็น I(2) ACF ของผลต่างอันดับสองมีค่าขนาดใหญ่ที่ lag 1 และ 2 แล้วมีขนาดเล็กหลังจากนั้น จึงใช้ ARIMA(0,2,2) เซลล์นี้ได้ p-value ของ Ljung–Box เท่ากับ 0.16 (คู่มือรายงาน 0.08) ทั้งสองค่าไม่ปฏิเสธสมมติฐานว่า residual ไม่มีสหสัมพันธ์ในตัวที่ระดับ 0.05</p>
+
+<h3>ตัวอย่าง: ARIMA กับดัชนีผลผลิตอุตสาหกรรม (IP)</h3>
+<div class="rcell" data-title="Example 1.11 log(IP)" data-h="520"><textarea>
+lip <- log(CPI_IP_level[, "ip"])
+fitIP <- auto.arima(diff(lip), ic = "bic", max.P = 0, max.Q = 0); fitIP
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+plot(lip, main = "(a) log(IP)"); plot(diff(lip), main = "(b) diff")
+acf(as.numeric(diff(lip)), main = "(c) ACF of diff")
+acf(as.numeric(fitIP$residuals), main = "(d) residual ACF")
+</textarea></div>
+<p>log(IP) มีลักษณะเป็น I(1) BIC เลือก AR(1) สำหรับผลต่าง ดังนั้น log(IP) ใช้ตัวแบบ ARIMA(1,1,0)</p>
+
+<h3>Drift</h3>
+<p>ถ้ากระบวนการไม่นิ่งมีค่าเฉลี่ยคงที่ ผลต่างอันดับหนึ่งมีค่าเฉลี่ยศูนย์ ซึ่งเป็นข้อสมมติของ <code>arima()</code> เมื่อ \(d>0\) ถ้า \(E(Y_t)=\beta_0+\beta_1t\) จะได้ \(E(\Delta Y_t)=\beta_1\) เรียก \(\beta_1\) ว่า <b>drift</b> ฟังก์ชัน <code>auto.arima()</code> อนุญาตให้มี drift ได้ โดยทั่วไป ถ้า \(E(Y_t)\) เป็นพหุนามดีกรี \(m\) แล้ว \(E(\Delta^dY_t)\) เป็นพหุนามดีกรี \(m-d\) เมื่อ \(d\le m\) และเป็นศูนย์เมื่อ \(d>m\)</p>
+
+<h2>1.10 การทดสอบ unit root</h2>
+<p>กระบวนการ ARMA นิ่งเมื่อรากทุกตัวของพหุนาม</p>
+<div class="formula">$$1-\phi_1x-\cdots-\phi_px^p$$</div>
+<p>มีค่าสัมบูรณ์มากกว่า 1 สำหรับ \(p=1\) รากคือ \(1/\phi\) และเงื่อนไขนี้เทียบเท่ากับ \(|\phi|&lt;1\) ถ้ามีรากที่มีค่าสัมบูรณ์เท่ากับ 1 เรียกว่ามี <b>unit root</b> กระบวนการไม่นิ่งและมีพฤติกรรมคล้าย random walk ถ้ามีรากที่มีค่าสัมบูรณ์น้อยกว่า 1 กระบวนการเป็นแบบระเบิด</p>
+<div class="rcell" data-title="Example 1.12 รากของพหุนาม AR ของอัตราเงินเฟ้อ" data-h="200"><textarea>
+polyroot(c(1, -1.229, +0.233))        # ค่าประมาณ AR จาก ARMA(2,1) ในคู่มือ
+Mod(polyroot(c(1, -1.229, +0.233)))
+</textarea></div>
+<p>รากคือ 1.0053 และ 4.2694 ทั้งสองค่ามากกว่า 1 แต่ค่าแรกใกล้ 1 มาก เมื่อคำนึงถึงความคลาดเคลื่อนของการประมาณ อนุกรมอาจไม่นิ่ง</p>
+<table class="t">
+<tr><th>การทดสอบ</th><th>สมมติฐานว่าง</th><th>สมมติฐานทางเลือก</th><th>ฟังก์ชัน</th></tr>
+<tr><td>Augmented Dickey–Fuller (ADF)</td><td>มี unit root</td><td>นิ่ง (หรือระเบิด)</td><td><code>adf.test()</code></td></tr>
+<tr><td>Phillips–Perron</td><td>มี unit root</td><td>นิ่ง</td><td><code>pp.test()</code></td></tr>
+<tr><td>KPSS</td><td>นิ่ง</td><td>มี unit root</td><td><code>kpss.test()</code></td></tr>
+</table>
+<div class="rcell" data-title="Example 1.13 การทดสอบ unit root ของอัตราเงินเฟ้อ" data-h="200"><textarea>
+library(tseries)
+adf.test(y)
+pp.test(y)
+kpss.test(y)
+</textarea></div>
+<p>ADF ให้ p-value 0.016 และ Phillips–Perron ให้ค่าไม่เกิน 0.01 ทั้งสองการทดสอบปฏิเสธ unit root แต่ KPSS ปฏิเสธความนิ่งด้วย p-value ไม่เกิน 0.01 ผลจึงขัดแย้งกัน คำอธิบายหนึ่งคืออัตราเงินเฟ้อนิ่งแต่มีความจำยาว</p>
+<div class="callout">ฟังก์ชันเหล่านี้คำนวณ p-value จากตารางค่าวิกฤตในช่วง 0.01–0.99 (ADF และ PP) และ 0.01–0.10 (KPSS) เมื่อแสดงค่า 0.01 หมายความว่า p-value จริงไม่เกิน 0.01</div>
+
+<h3>หลักการของการทดสอบ Dickey–Fuller</h3>
+<p>เริ่มจาก \(Y_t=\phi Y_{t-1}+\epsilon_t\) ลบ \(Y_{t-1}\) ทั้งสองข้าง ได้</p>
+<div class="formula">$$\Delta Y_t=\pi Y_{t-1}+\epsilon_t,\qquad \pi=\phi-1,\qquad H_0:\pi=0,\quad H_1:\pi&lt;0$$</div>
+<p>การทดสอบถดถอย \(\Delta Y_t\) บน \(Y_{t-1}\) ภายใต้ \(H_0\) ตัวแปร \(Y_{t-1}\) ไม่นิ่ง t-statistic ของ \(\pi\) จึงไม่มีการแจกแจง \(t\) ต้องใช้ตารางเฉพาะ การทดสอบ ADF เพิ่มแนวโน้มเวลาและค่าล่าช้าของ \(\Delta Y_t\)</p>
+<div class="formula">$$\Delta Y_t=\beta_0+\beta_1t+\pi Y_{t-1}+\sum_{j=1}^{p}\gamma_j\Delta Y_{t-j}+\epsilon_t$$</div>
+<p>ค่าเริ่มต้นของ \(p\) ใน <code>adf.test()</code> คือ <code>trunc((length(y)-1)^(1/3))</code> การจำลองต่อไปนี้แสดงการแจกแจงของ t-statistic และกำลังการทดสอบ (power) เมื่อ \(\phi\) ใกล้ 1</p>
+<div class="rcell" data-title="การแจกแจงของค่าสถิติ Dickey–Fuller" data-h="380" data-params='[{"name":"phi","label":"φ","min":0.8,"max":1,"step":0.01,"value":0.95},{"name":"n","label":"n","min":50,"max":500,"step":50,"value":200}]'><textarea>
+phi <- {{phi}}; n <- {{n}}
+# ค่าวิกฤตระดับ 0.05
+crit <- approx(c(50, 100, 250, 500), c(-3.50, -3.45, -3.43, -3.42), n)$y
+dfstat <- function(phi) { x <- as.numeric(filter(rnorm(n), phi, "recursive"))
+  X <- cbind(1, 2:n, x[-n]); f <- lm.fit(X, diff(x)); s2 <- sum(f$residuals^2)/(n - 4)
+  f$coefficients[3]/sqrt(s2*solve(crossprod(X))[3, 3]) }
+set.seed(1)
+t0 <- replicate(1000, dfstat(1)); t1 <- replicate(1000, dfstat(phi))
+d0 <- density(t0); d1 <- density(t1)
+plot(d0, xlim = c(-9, 4), ylim = c(0, max(d0$y, d1$y)), lwd = 2, main = "",
+     xlab = "t-statistic of pi")
+lines(d1, col = "red", lwd = 2); curve(dnorm(x), add = TRUE, lty = 2)
+abline(v = crit, lty = 3)
+legend("topright", c("unit root (H0)", paste("phi =", phi), "N(0,1)"), col = c(1, 2, 1),
+     lty = c(1, 1, 2), lwd = 2)
+cat("สัดส่วนที่ปฏิเสธ H0 ที่ระดับ 0.05\n  เมื่อมี unit root   :", mean(t0 < crit),
+    "\n  เมื่อ phi =", phi, ":", mean(t1 < crit), "\n")
+</textarea></div>
+
+<h2>1.11 การเลือกตัวแบบ ARIMA โดยอัตโนมัติ</h2>
+<p><code>auto.arima()</code> เลือก \(d\) ด้วยการทดสอบ KPSS โดยหาผลต่างจนกว่าจะไม่ปฏิเสธสมมติฐานว่าอนุกรมนิ่ง จากนั้นเลือก \(p\) และ \(q\) ด้วย AIC หรือ BIC ตัวแบบที่ได้ควรใช้เป็นจุดเริ่มต้นและต้องตรวจสอบต่อ</p>
+<div class="rcell" data-title="Example 1.14 auto.arima กับอัตราเงินเฟ้อ" data-h="360"><textarea>
+library(forecast)
+fitA <- auto.arima(y, max.p = 5, max.q = 5, ic = "bic", trace = FALSE); fitA
+Box.test(fitA$residuals, lag = 10, type = "Ljung", fitdf = 2)
+acf(fitA$residuals, main = "Residual ACF, ARIMA(1,1,1)")
+</textarea></div>
+<p>ทั้ง AIC และ BIC เลือก ARIMA(1,1,1) ซึ่งใช้พารามิเตอร์เพียงสองตัว \(\hat\phi=0.238\) และ \(\hat\theta=-0.877\) เนื่องจากขนาดตัวอย่างใหญ่ AICc จึงใกล้เคียงกับ AIC</p>
+
+<h2>1.12 การพยากรณ์</h2>
+<p>การพยากรณ์คือการทำนายค่าในอนาคตจากเซตสารสนเทศปัจจุบัน (information set) ซึ่งในหัวข้อนี้คือค่าปัจจุบันและอดีตของอนุกรม หลักการคือแทน \(\epsilon\) ในอนาคตด้วยค่าคาดหมาย 0 แทน \(\epsilon\) ในอดีตด้วย residual และแทนค่า \(Y\) ในอนาคตด้วยค่าพยากรณ์</p>
+<table class="t">
+<tr><th>ตัวแบบ</th><th>ค่าพยากรณ์</th></tr>
+<tr><td>AR(1)</td><td>\(\hat Y_{n+k}=\hat\mu+\hat\phi^k(Y_n-\hat\mu)\)</td></tr>
+<tr><td>AR(2)</td><td>\(\hat Y_{n+1}=\hat\mu+\hat\phi_1(Y_n-\hat\mu)+\hat\phi_2(Y_{n-1}-\hat\mu)\), \(\hat Y_{n+2}=\hat\mu+\hat\phi_1(\hat Y_{n+1}-\hat\mu)+\hat\phi_2(Y_n-\hat\mu)\)</td></tr>
+<tr><td>MA(1)</td><td>\(\hat Y_{n+1}=\hat\mu+\hat\theta\hat\epsilon_n\) และ \(\hat Y_{n+k}=\hat\mu\) เมื่อ \(k\ge2\)</td></tr>
+<tr><td>ARMA(1,1)</td><td>\(\hat Y_{n+1}=\hat\mu+\hat\phi(Y_n-\hat\mu)+\hat\theta\hat\epsilon_n\), \(\hat Y_{n+k}=\hat\mu+\hat\phi(\hat Y_{n+k-1}-\hat\mu)\) เมื่อ \(k\ge2\)</td></tr>
+<tr><td>ARIMA(1,1,0)</td><td>พยากรณ์ \(\Delta Y\) ด้วย AR(1) แล้วบวกสะสม \(\hat Y_{n+k}=Y_n+\widehat{\Delta Y}_{n+1}+\cdots+\widehat{\Delta Y}_{n+k}\)</td></tr>
+</table>
+<p>ค่าพยากรณ์ของ AR(1) ที่นิ่งลู่เข้าสู่ \(\hat\mu\) แบบเรขาคณิต</p>
+
+<h3>ความคลาดเคลื่อนของการพยากรณ์และช่วงพยากรณ์</h3>
+<p>ช่วงพยากรณ์ \((1-\alpha)100\%\) คือค่าพยากรณ์บวกลบ \(z_{\alpha/2}\) คูณส่วนเบี่ยงเบนมาตรฐานของความคลาดเคลื่อน โดยสมมติว่า \(\epsilon_t\) เป็น Gaussian white noise สำหรับ AR(1) เมื่อขนาดตัวอย่างใหญ่</p>
+<div class="formula">$$Y_{n+k}-\hat Y_{n+k}\approx\phi^{k-1}\epsilon_{n+1}+\cdots+\phi\epsilon_{n+k-1}+\epsilon_{n+k}$$</div>
+<div class="formula">$$\operatorname{Var}=\frac{1-\phi^{2k}}{1-\phi^2}\sigma_\epsilon^2\ \longrightarrow\ \frac{\sigma_\epsilon^2}{1-\phi^2}=\gamma(0)\quad(k\to\infty)$$</div>
+<p>สำหรับ random walk ความแปรปรวนคือ \(k\sigma_\epsilon^2\) ซึ่งเพิ่มขึ้นอย่างไม่มีขอบเขต</p>
+<div class="callout"><b>หลักทั่วไป:</b> ความแปรปรวนของความคลาดเคลื่อนลู่เข้าสู่ค่าจำกัดสำหรับ ARMA ที่นิ่ง ขอบเขตพยากรณ์จึงกลายเป็นเส้นขนานในแนวนอน แต่ลู่ออกสู่อนันต์สำหรับ ARIMA ที่ไม่นิ่ง ขอบเขตพยากรณ์จึงกว้างขึ้นเรื่อย ๆ</div>
+<div class="rcell" data-title="SE ของการพยากรณ์ k ช่วงเวลาข้างหน้า" data-h="360" data-params='[{"name":"phi","label":"φ","min":0,"max":1,"step":0.05,"value":0.8}]'><textarea>
+phi <- {{phi}}; k <- 1:40
+se <- sqrt(cumsum(phi^(2*(k - 1))))       # sigma_eps = 1
+plot(k, se, type = "b", pch = 20, ylim = c(0, max(se, 2)), xlab = "k",
+     ylab = "SE of forecast error")
+lines(k, sqrt(k), lty = 2); if (phi < 1) abline(h = 1/sqrt(1 - phi^2), col = "red")
+legend("bottomright", c(paste("AR(1), phi =", phi), "random walk", "sqrt(gamma(0))"),
+     lty = c(1, 2, 1), col = c(1, 1, 2))
+</textarea></div>
+
+<h3>ตัวอย่าง: การพยากรณ์อัตราเงินเฟ้อ</h3>
+<p>MA(3) ของผลต่างเทียบเท่ากับ ARIMA(0,1,3) ของอนุกรมเดิม แต่พยากรณ์คนละอนุกรม</p>
+<div class="rcell" data-title="Example 1.15 พยากรณ์ 100 เดือนข้างหน้า" data-h="640"><textarea>
+fa <- arima(diff(infl), order = c(0, 0, 3)); fb <- arima(infl, order = c(0, 1, 3))
+draw <- function(x, f, ylab, ylim) {
+  p <- predict(f, n.ahead = 100)
+  plot(window(x, start = 1975), xlim = c(1975, 1999.5), ylim = ylim, ylab = ylab,
+       xlab = "year")
+  lines(p$pred, col = "red", lwd = 2)
+  lines(p$pred + 1.96*p$se, col = "blue"); lines(p$pred - 1.96*p$se, col = "blue")
+}
+par(mfrow = c(2, 1), mar = c(4, 4, 2, 1))
+draw(diff(infl), fa, "Change in inflation rate", c(-10, 15))
+draw(infl, fb, "Inflation rate", c(-12, 18))
+</textarea></div>
+
+<h3>ขอบเขตพยากรณ์จากการจำลอง</h3>
+<p>สร้างค่าพยากรณ์สุ่ม \(B\) ชุดด้วยความสัมพันธ์เวียนเกิดของ ARMA</p>
+<div class="formula">$$\hat Y_{n+t}=\hat\mu+\sum_{i=1}^p\hat\phi_i(\hat Y_{n+t-i}-\hat\mu)+\hat\epsilon_{n+t}+\sum_{j=1}^q\hat\theta_j\hat\epsilon_{n+t-j}$$</div>
+<p>โดย \(\hat\epsilon_k\) คือ residual เมื่อ \(k\le n\) และสุ่มใส่คืนจาก residual เมื่อ \(k>n\) ขอบเขตพยากรณ์คือ quantile ตัวอย่างที่ \(\alpha/2\) และ \(1-\alpha/2\) ของค่าพยากรณ์สุ่ม ถ้า \(Y_t=\Delta W_t\) ให้บวกสะสมค่าพยากรณ์สุ่มจาก \(W_n\) เพื่อพยากรณ์ \(W\)</p>
+<div class="rcell" data-title="Example 1.16 ค่าพยากรณ์และขอบเขตจากการจำลอง (B = 50,000)" data-h="640"><textarea>
+fit3 <- arima(dy, order = c(0, 0, 3)); th <- coef(fit3)[1:3]; mu <- coef(fit3)[4]
+r <- as.numeric(fit3$resid)
+B <- 50000; m <- 30; n <- length(dy); set.seed(1234)
+E <- rbind(matrix(r[(n-2):n], 3, B), matrix(sample(r, m*B, replace = TRUE), m, B))
+i <- 4:(m + 3)
+# ค่าพยากรณ์สุ่มของผลต่าง
+Fd <- mu + E[i, ] + th[1]*E[i-1, ] + th[2]*E[i-2, ] + th[3]*E[i-3, ]
+q  <- apply(Fd, 1, quantile, c(0.025, 0.975)); p <- predict(fit3, m)
+Fw <- y[length(y)] + apply(Fd, 2, cumsum)                               # อัตราเงินเฟ้อ
+qw <- apply(Fw, 1, quantile, c(0.025, 0.975))
+par(mfrow = c(3, 1), mar = c(4, 4, 3, 1))
+matplot(Fd[, 1:5], type = "l", lty = 1, xlab = "months ahead", ylab = "rate",
+     main = "Five random forecasts of changes")
+matplot(t(q), type = "l", lty = 1, col = 1, ylim = range(q)*1.1, xlab = "months ahead",
+     ylab = "rate", main = "Limits: changes")
+lines(p$pred[1:m] + 1.96*p$se, lty = 3, col = 2, lwd = 2)
+lines(p$pred[1:m] - 1.96*p$se, lty = 3, col = 2, lwd = 2)
+legend("topright", c("simulation", "arima()"), lty = c(1, 3), col = 1:2)
+matplot(t(qw), type = "l", lty = 1, col = 1, xlab = "months ahead", ylab = "rate",
+     main = "Limits: inflation rate")
+</textarea></div>
+<p>ขอบเขต 95% จากการจำลองและจาก <code>arima()</code> ใกล้เคียงกันมาก แม้ residual มีหางหนา ถ้าใช้ระดับความเชื่อมั่นใกล้ 1 มากขึ้น ขอบเขตจากการจำลองจะกว้างกว่า ข้อดีของการจำลองมีสองข้อ คือใช้ได้เมื่อซอฟต์แวร์ไม่คำนวณขอบเขตพยากรณ์ให้ และไม่ต้องสมมติว่า noise แจกแจงปกติ</p>
+
+<h2>1.13 สัมประสิทธิ์สหสัมพันธ์ในตัวบางส่วน (PACF)</h2>
+<p>สัมประสิทธิ์ที่ \(k\) เขียนแทนด้วย \(\phi_{k,k}\) คือสหสัมพันธ์ระหว่าง \(Y_t\) กับ \(Y_{t+k}\) เมื่อกำหนด \(Y_{t+1},\dots,Y_{t+k-1}\) กรณี \(k=1\) ได้ \(\phi_{1,1}=\rho(1)\) ประมาณได้จากสัมประสิทธิ์ตัวสุดท้ายของการถดถอย</p>
+<div class="formula">$$Y_t=\phi_{0,k}+\phi_{1,k}Y_{t-1}+\cdots+\phi_{k,k}Y_{t-k}+\epsilon_{k,t}$$</div>
+<p>ถ้า \(Y_t\) เป็น AR(p) จะได้ \(\phi_{k,k}=0\) เมื่อ \(k>p\) ดังนั้น PACF ของตัวอย่างที่มีค่าใกล้ศูนย์หลัง lag \(p\) บ่งชี้ตัวแบบ AR(p)</p>
+<div class="rcell" data-title="Example 1.17–1.18 PACF ของ BMW และของผลต่างอัตราเงินเฟ้อ" data-h="360"><textarea>
+par(mfrow = c(1, 2))
+pacf(bmw, main = "BMW log returns")
+pacf(dy, main = "Change in inflation rate")
+</textarea></div>
+<p>PACF ของ BMW มีค่ามากที่ lag 1 และเล็กที่ lag 2–9 สอดคล้องกับ AR(1) ค่าที่อยู่นอกขอบเขตที่ lag สูง เช่น lag 19 น่าจะเกิดจากความผันแปรสุ่ม PACF ของผลต่างอัตราเงินเฟ้อลดลงสู่ศูนย์อย่างช้า ๆ โดยไม่ตัดทันที จึงไม่ควรใช้ AR ล้วน ควรใช้ MA หรือ ARMA</p>
+<table class="t">
+<tr><th></th><th>AR(p)</th><th>MA(q)</th><th>ARMA(p, q)</th></tr>
+<tr><td>ACF</td><td>ลดลงแบบเรขาคณิต</td><td>เป็นศูนย์หลัง lag \(q\)</td><td>ลดลงแบบเรขาคณิต</td></tr>
+<tr><td>PACF</td><td>เป็นศูนย์หลัง lag \(p\)</td><td>ลดลงสู่ศูนย์</td><td>ลดลงสู่ศูนย์</td></tr>
+</table>
+<p>ในอดีตผู้วิเคราะห์ใช้ ACF และ PACF เลือกตัวแบบเบื้องต้น ปรับตัวแบบ แล้วตรวจ residual ปัจจุบันนิยมเริ่มจากตัวแบบจำนวนมากแล้วเปรียบเทียบด้วย AIC และ BIC</p>
+
+<h2>1.14 สรุป</h2>
+<ul>
+<li>ความนิ่งทำให้ใช้พารามิเตอร์จำนวนน้อย ตรวจด้วยกราฟ ACF และการทดสอบ unit root</li>
+<li>AR เหมาะกับสหสัมพันธ์ที่ลดลงแบบเรขาคณิต MA เหมาะกับสหสัมพันธ์เฉพาะ lag สั้น ARMA รวมทั้งสองส่วนและมักประหยัดพารามิเตอร์กว่า</li>
+<li>ARIMA(p, d, q) ใช้กับอนุกรมที่นิ่งหลังหาผลต่าง \(d\) ครั้ง</li>
+<li>ตรวจ residual ด้วย ACF และ Ljung–Box โดยกำหนด <code>fitdf</code> ให้ถูกต้อง</li>
+<li>ขอบเขตพยากรณ์ของอนุกรมนิ่งลู่เข้า ของอนุกรมไม่นิ่งลู่ออก</li>
+</ul>
+
+<h2>ปฏิบัติการ R</h2>
+<p>แต่ละข้อมีเซลล์สำหรับเขียนโค้ดและคำตอบ คำตอบที่เป็นข้อความให้เขียนเป็นคอมเมนต์โดยขึ้นต้นบรรทัดด้วย <code>#</code></p>
+<div class="callout warn">คู่มือใช้ไฟล์ <code>TbGdpPi.csv</code> ซึ่งไม่มีในสื่อนี้ เซลล์ต่อไปนี้ใช้ข้อมูล <code>USMacroG</code> รายไตรมาส 1950–2000 ที่มีตัวแปรชนิดเดียวกัน ได้แก่ อัตราตั๋วเงินคลัง 91 วัน (<code>r</code>) log ของ GDP จริง (<code>y</code>) และอัตราเงินเฟ้อ (<code>pi</code>) ผลจึงต่างจากคู่มือ</div>
+
+<div class="ex"><b>ปฏิบัติการ 1.1</b> (Problem 1–2) (ก) พิจารณาความไม่นิ่งจากกราฟ ACF และการทดสอบ ADF ของทั้งสามอนุกรม (ข) ทำซ้ำกับผลต่างอันดับหนึ่ง
+<div class="rcell" data-title="สร้างข้อมูลและกราฟ" data-h="420"><textarea>
+TbGdpPi <- window(ts(cbind(r = USMacroG[, "tbill"], y = log(USMacroG[, "gdp"]),
+     pi = USMacroG[, "inflation"]),
+                     start = 1950, frequency = 4), start = c(1950, 2))
+plot(TbGdpPi)
+</textarea></div>
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 1.1" data-save="L1.1" data-h="560"><textarea>
+# ใช้ข้อมูล TbGdpPi จากเซลล์ด้านบน แต่ละคอลัมน์เรียกได้ เช่น TbGdpPi[, "r"]
+# ฟังก์ชันที่ใช้ได้: acf(), adf.test(), diff()
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 1.2</b> (Problem 3–6) สำหรับอัตราตั๋วเงินคลัง (ก) ตรวจผลของไตรมาสด้วย boxplot (ข) เลือกตัวแบบ ARIMA แบบไม่มีฤดูกาลด้วย AIC และ BIC (ค) ตรวจสหสัมพันธ์ในตัวของ residual และของ residual กำลังสอง
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 1.2" data-save="L1.2" data-h="380"><textarea>
+Tb <- TbGdpPi[, "r"]
+# ฟังก์ชันที่ใช้ได้: cycle(), boxplot(), acf(), Box.test()
+# auto.arima(..., max.P = 0, max.Q = 0, ic = "aic") จำกัดให้ไม่มีส่วนฤดูกาล
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 1.3</b> (Problem 7) ปรับ ARIMA แบบไม่มีฤดูกาลที่ BIC ต่ำสุดกับอัตราเงินเฟ้อรายไตรมาส และพยากรณ์ 36 ไตรมาส (ก) เหตุใดช่วงพยากรณ์จึงกว้างขึ้น (ข) เหตุใดค่าพยากรณ์จึงคงที่เมื่อไกลออกไป
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 1.3" data-save="L1.3" data-h="380"><textarea>
+infl_q <- TbGdpPi[, "pi"]
+# ฟังก์ชันที่ใช้ได้: auto.arima(), forecast(), plot()
+</textarea></div></div>
+
+<h2>แบบฝึกหัด</h2>
+<div class="ex"><b>แบบฝึกหัด 1.A</b> (ข้อ 1–2) ใช้ผลตอบแทนรายวันของดัชนี CRSP (ก) lag ใดมีสหสัมพันธ์ในตัวที่มีนัยสำคัญ และค่าใดอาจเกิดโดยบังเอิญ (ข) เลือกระหว่าง AR(1) และ AR(2) (ค) สร้างช่วงความเชื่อมั่น 95% ของ \(\phi\) ใน AR(1) (ง) เหตุใดแกน lag ของ <code>acf(crsp)</code> และ <code>acf(as.numeric(crsp))</code> จึงต่างกันเมื่อ <code>crsp</code> เป็นวัตถุ ts
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.A" data-save="1.A" data-h="360"><textarea>
+crsp <- ts(CRSPday$crsp, start = c(1989, 1), frequency = 253)
+par(mfrow = c(1, 2)); acf(crsp); acf(as.numeric(crsp))
+# ฟังก์ชันที่ใช้ได้: arima(), AIC(), BIC(), confint()
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.B</b> (ข้อ 3–4) (ก) สำหรับ \(Y_t=5-0.55Y_{t-1}+\epsilon_t\), \(\sigma_\epsilon^2=1.2\) กระบวนการนิ่งหรือไม่ หาค่าเฉลี่ย ความแปรปรวน และฟังก์ชันความแปรปรวนร่วม (ข) สำหรับ AR(1) ที่ \(\mu=0.5\), \(\phi=0.4\), \(\sigma_\epsilon^2=1.2\) หา \(\operatorname{Var}(Y_1)\), \(\operatorname{Cov}(Y_1,Y_2)\), \(\operatorname{Cov}(Y_1,Y_3)\) และ \(\operatorname{Var}\{(Y_1+Y_2+Y_3)/2\}\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.B" data-save="1.B" data-h="360"><textarea>
+# ใช้ R เป็นเครื่องคิดเลข หรือเขียนวิธีทำเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.C</b> (ข้อ 5) AR(3) มี \(\hat\mu=104\), \(\hat\phi_1=0.4\), \(\hat\phi_2=0.25\), \(\hat\phi_3=0.1\) และ \(Y_{n-3}=105\), \(Y_{n-2}=102\), \(Y_{n-1}=103\), \(Y_n=99\) พยากรณ์ \(Y_{n+1}\) และ \(Y_{n+2}\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.C" data-save="1.C" data-h="360"><textarea>
+# ใช้ R เป็นเครื่องคิดเลข หรือเขียนวิธีทำเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.D</b> (ข้อ 6) หาฟังก์ชันความแปรปรวนร่วมในตัวและ ACF ของ MA(2) \(Y_t=\mu+\epsilon_t+\theta_1\epsilon_{t-1}+\theta_2\epsilon_{t-2}\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.D" data-save="1.D" data-h="360"><textarea>
+# เขียนวิธีทำเป็นคอมเมนต์ แล้วเลือกค่า theta1, theta2 เพื่อตรวจสูตรกับ ARMAacf()
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.E</b> (ข้อ 7) สำหรับ AR(2) ที่นิ่ง (ก) แสดงว่า \(\rho(k)=\phi_1\rho(k-1)+\phi_2\rho(k-2)\) เมื่อ \(k>0\) (ข) เขียนสมการของ \((\phi_1,\phi_2)\) ในรูปเมทริกซ์ (ค) ถ้า \(\rho(1)=0.4\) และ \(\rho(2)=0.2\) หา \(\phi_1\), \(\phi_2\) และ \(\rho(3)\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.E" data-save="1.E" data-h="360"><textarea>
+# เขียนวิธีทำข้อ (ก) และ (ข) เป็นคอมเมนต์
+# ข้อ (ค) ใช้ solve() แก้ระบบสมการได้
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.F</b> (ข้อ 8–10) (ก) ใช้สูตรอนุกรมเรขาคณิตพิสูจน์ \(\gamma(h)=\phi^{|h|}\sigma_\epsilon^2/(1-\phi^2)\) (ข) แสดงว่าถ้า \(w_t=w_{t_0}+Y_{t_0+1}+\cdots+Y_t\) แล้ว \(\Delta w_t=Y_t\) (ค) ความนิ่งอย่างเข้มและอย่างอ่อนต่างกันอย่างไร
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.F" data-save="1.F" data-h="360"><textarea>
+# เขียนคำตอบเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.G</b> (ข้อ 11) อนุกรม I(2) มี momentum ตัวแบบเช่นนี้เหมาะกับราคาหุ้นหรือไม่
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.G" data-save="1.G" data-h="360"><textarea>
+# เขียนคำตอบเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.H</b> (ข้อ 12–13) (ก) MA(2) มี \(\hat\mu=45\), \(\hat\theta_1=0.3\), \(\hat\theta_2=-0.15\), \(\hat\epsilon_{n-1}=-4.3\), \(\hat\epsilon_n=1.5\) พยากรณ์ \(Y_{n+1}\), \(Y_{n+2}\) (ข) \(Y_t=\mu+\phi_1Y_{t-1}+\epsilon_t+\theta_1\epsilon_{t-1}+\theta_2\epsilon_{t-2}\) มีค่าประมาณ \(103,\ 0.2,\ 0.4,\ -0.25\), \(Y_n=118.3\), \(\hat\epsilon_{n-1}=-2.3\), \(\hat\epsilon_n=2.6\) พยากรณ์ \(Y_{n+1}\), \(Y_{n+2}\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.H" data-save="1.H" data-h="360"><textarea>
+# ใช้ R เป็นเครื่องคิดเลข หรือเขียนวิธีทำเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 1.I</b> (ข้อ 14) ใช้กราฟของอนุกรมเดิม ผลต่างอันดับหนึ่ง และผลต่างอันดับสองพร้อม ACF เพื่อเลือก \(d\) (ไฟล์ของคู่มือไม่มีรูปประกอบข้อนี้ จึงใช้อนุกรมจำลอง)
+<div class="rcell" data-title="อนุกรมจำลองสำหรับข้อ 1.I" data-h="620"><textarea>
+z <- ex1I                # อนุกรมจำลอง 300 ค่า
+par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
+plot(z, type = "l"); acf(z)
+plot(diff(z), type = "l"); acf(diff(z))
+plot(diff(z, d = 2), type = "l"); acf(diff(z, d = 2))
+</textarea></div>
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 1.I" data-save="1.I" data-h="360"><textarea>
+# ค่า d ที่เลือก และเหตุผล:
+</textarea></div></div>

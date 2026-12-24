@@ -1,0 +1,56 @@
+<h1>TSA 1-3 [student]</h1>
+<p class="lede">สื่อการสอนเชิงโต้ตอบ ตัวแบบอนุกรมเวลา ตั้งแต่ ARIMA ถึง GARCH ด้วย R ฉบับสำหรับผู้เรียน</p>
+
+<div class="objectives"><b>วิธีใช้</b>
+<ul>
+<li>เลือกบทจากแถบด้านซ้าย TSA 1–3 ตรงกับบทที่ 12–14 ของคู่มือ และเรียงหัวข้อตามลำดับเดิม (เช่น หัวข้อ 1.6 ตรงกับ 12.6 และหัวข้อ 3.8 ตรงกับ 14.8)</li>
+<li>เมื่อตัวบอกสถานะด้านซ้ายแสดง “R พร้อมใช้งาน” ให้กดปุ่ม <b>▶ รัน</b> ในเซลล์ หรือกด <code>Ctrl/⌘ + Enter</code> ขณะพิมพ์ในเซลล์</li>
+<li>แก้โค้ดได้ทุกเซลล์ ปุ่ม <b>↺ คืนค่าเดิม</b> นำโค้ดต้นฉบับกลับมา บางเซลล์มีแถบเลื่อนสำหรับปรับค่าพารามิเตอร์ และรันใหม่ให้อัตโนมัติ</li>
+<li>ทุกเซลล์ใช้ R session เดียวกัน หากเซลล์ใดอ้างตัวแปรจากเซลล์ก่อนหน้า ให้รันเซลล์ก่อนหน้าก่อน หรือกดปุ่ม “รันทุกเซลล์ในบทนี้”</li>
+<li>ท้ายบทมีปฏิบัติการและแบบฝึกหัด แต่ละข้อมีเซลล์กรอบสีน้ำเงินสำหรับเขียนโค้ดและคำตอบ ฉบับนี้ไม่มีเฉลย</li>
+<li>คำตอบบันทึกอัตโนมัติเฉพาะในเบราว์เซอร์และเครื่องที่ใช้อยู่ หากต้องส่งงาน ให้คัดลอกคำตอบไปไว้ในไฟล์ของตนเอง การล้างข้อมูลเบราว์เซอร์จะลบคำตอบที่บันทึกไว้</li>
+<li>R ทำงานในเบราว์เซอร์ผ่าน webR ไม่ต้องติดตั้งโปรแกรม การโหลดครั้งแรกใช้เวลาประมาณ 10–30 วินาที ขึ้นกับความเร็วอินเทอร์เน็ต</li>
+</ul></div>
+
+<div class="callout">ชุดข้อมูลถูกโหลดไว้ล่วงหน้าแล้ว คำสั่ง <code>library(...)</code> และ <code>data(...)</code> ของแพ็กเกจที่คู่มือใช้พิมพ์ได้ตามเดิมแต่ไม่โหลดแพ็กเกจจริง สื่อนี้ใช้ฟังก์ชันทดแทนที่เขียนด้วย base R ตามตารางด้านล่าง ผลจึงอาจต่างจากแพ็กเกจจริงเล็กน้อย</div>
+
+<h2>ทดสอบการทำงานของ R</h2>
+<div class="rcell" data-title="ตรวจสอบระบบ" data-h="360"><textarea>
+R.version.string
+c(bmw = length(bmw), Mishkin = nrow(Mishkin), CRSPday = nrow(CRSPday), Hstarts = length(Hstarts))
+plot(Hstarts, ylab = "log(housing starts)", xlab = "Year")
+</textarea></div>
+
+<h2>ชุดข้อมูล</h2>
+<table class="t">
+<tr><th>ชื่อใน R</th><th>คำอธิบาย</th><th>บท</th></tr>
+<tr><td><code>Mishkin</code></td><td>อัตราเงินเฟ้อ อัตรา T-bill และ CPI ของสหรัฐฯ รายเดือน 1950–1990</td><td>1, 2, 3</td></tr>
+<tr><td><code>bmw</code>, <code>bmw_date</code></td><td>log return รายวันของหุ้น BMW 1973–1996 และวันที่</td><td>1, 3</td></tr>
+<tr><td><code>AirPassengers</code></td><td>จำนวนผู้โดยสารสายการบินระหว่างประเทศรายเดือน 1949–1960</td><td>1, 2</td></tr>
+<tr><td><code>rf</code></td><td>อัตราผลตอบแทนปลอดความเสี่ยงรายเดือน 1960–2002</td><td>1, 3</td></tr>
+<tr><td><code>CPI_IP_level</code></td><td>CPI และดัชนีผลผลิตอุตสาหกรรมของสหรัฐฯ รายเดือน 1977–1987</td><td>1, 2</td></tr>
+<tr><td><code>CRSPday</code></td><td>ผลตอบแทนรายวันของหุ้น IBM และดัชนี CRSP 1989–1998</td><td>1, 3</td></tr>
+<tr><td><code>USMacroG</code></td><td>ตัวแปรเศรษฐกิจมหภาคสหรัฐฯ รายไตรมาส 1950–2000</td><td>1, 2, 3</td></tr>
+<tr><td><code>Hstarts</code></td><td>log ของจำนวนการเริ่มสร้างที่อยู่อาศัยในแคนาดารายไตรมาส 1960–2001</td><td>2</td></tr>
+<tr><td><code>WeekInt</code></td><td>อัตราดอกเบี้ยรายสัปดาห์ 1977–1993</td><td>2</td></tr>
+<tr><td><code>Icecream</code></td><td>การบริโภคไอศกรีมราย 4 สัปดาห์ 1951–1953</td><td>2</td></tr>
+<tr><td><code>IncomeUK</code></td><td>รายได้และการบริโภคของสหราชอาณาจักรรายไตรมาส 1971–1985</td><td>2</td></tr>
+<tr><td><code>FrozenJuice</code></td><td>ราคาน้ำส้มแช่แข็งรายเดือน 1950–2000</td><td>2</td></tr>
+<tr><td><code>SP500</code></td><td>ผลตอบแทนรายวันของ S&amp;P 500 1981–1991</td><td>3</td></tr>
+<tr><td><code>new_np</code></td><td>อนุกรมเศรษฐกิจมหภาคสหรัฐฯ รายปี 1909–1970 (Nelson–Plosser)</td><td>3</td></tr>
+<tr><td><code>Irates</code></td><td>อัตราผลตอบแทนพันธบัตรสหรัฐฯ อายุ 1 และ 2 เดือน รายเดือน 1946–1991</td><td>3</td></tr>
+</table>
+
+<h2>ฟังก์ชันทดแทน</h2>
+<table class="t">
+<tr><th>ฟังก์ชันในสื่อนี้</th><th>แทนแพ็กเกจ</th><th>หมายเหตุ</th></tr>
+<tr><td><code>adf.test()</code>, <code>pp.test()</code>, <code>kpss.test()</code></td><td>tseries</td><td>ใช้ตารางค่าวิกฤตเดียวกัน</td></tr>
+<tr><td><code>auto.arima()</code>, <code>forecast()</code></td><td>forecast</td><td>ค้นหาแบบ stepwise ฉบับย่อ</td></tr>
+<tr><td><code>NeweyWest()</code>, <code>durbinWatsonTest()</code></td><td>sandwich, car</td><td></td></tr>
+<tr><td><code>boxcox_arima()</code></td><td>FitAR</td><td>แทน <code>BoxCox.Arima()</code></td></tr>
+<tr><td><code>fracdiff()</code>, <code>diffseries()</code>, <code>simFARIMA0()</code></td><td>fracdiff, longmemo</td><td><code>fracdiff()</code> รองรับเฉพาะ FARIMA(0, d, 0)</td></tr>
+<tr><td><code>garch_fit()</code>, <code>garch_check()</code>, <code>garch_forecast()</code>, <code>garch_sim()</code></td><td>rugarch</td><td>แทน <code>ugarchspec()</code> และ <code>ugarchfit()</code></td></tr>
+<tr><td><code>mLjungBox()</code>, <code>est.ewma()</code>, <code>sigma.ewma()</code>, <code>doc.garch()</code>, <code>DOC.test()</code>, <code>fit.DCCe()</code></td><td>SDAFE2.R</td><td><code>doc.garch()</code> รองรับสองตัวแปร</td></tr>
+</table>
+
+<div class="callout warn">ไฟล์ <code>TbGdpPi.csv</code>, <code>MacroVars.csv</code> และ <code>GPRO.csv</code> ของคู่มือไม่มีในสื่อนี้ ปฏิบัติการที่ใช้ไฟล์เหล่านี้<b>ใช้ข้อมูลชุดอื่นแทน</b>และระบุไว้ในเนื้อหา ตัวเลขจึงไม่ตรงกับคู่มือ ข้อที่คู่มือให้เพียงรูป ACF ใช้<b>ข้อมูลจำลอง</b>ที่มีลักษณะเดียวกัน</div>

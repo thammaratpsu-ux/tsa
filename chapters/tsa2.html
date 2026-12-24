@@ -1,0 +1,427 @@
+<h1>TSA 2: ตัวแบบอนุกรมเวลา หัวข้อเพิ่มเติม (Further Topics)</h1>
+<p class="lede">Seasonal ARIMA การแปลง Box–Cox การถดถอยกับอนุกรมเวลา อนุกรมเวลาหลายตัวแปร กระบวนการความจำยาว และ bootstrap สำหรับอนุกรมเวลา</p>
+<p><button class="runall">▶ รันทุกเซลล์ในบทนี้</button></p>
+
+<div class="objectives"><b>จุดประสงค์การเรียนรู้</b>
+<ul>
+<li>เลือกการหาผลต่างแบบฤดูกาลและไม่ใช่ฤดูกาล และปรับตัวแบบ seasonal ARIMA ได้</li>
+<li>เลือกพารามิเตอร์การแปลง Box–Cox ด้วย maximum likelihood ได้</li>
+<li>อธิบาย spurious regression และเลือกวิธีแก้ปัญหา residual correlation ได้ ทั้ง HAC standard error และตัวแบบ ARMA errors</li>
+<li>อ่าน cross-correlation function ปรับตัวแบบ vector AR และพยากรณ์หลายตัวแปรได้</li>
+<li>อธิบายกระบวนการความจำยาวและใช้ fractional differencing ได้</li>
+<li>ใช้ model-based resampling และ block bootstrap กับอนุกรมเวลาได้</li>
+</ul></div>
+
+<h2>2.1 ตัวแบบ Seasonal ARIMA</h2>
+<p>อนุกรมทางเศรษฐกิจมักมีความผันแปรตามฤดูกาล ตัวอย่างในหัวข้อนี้คือ log ของจำนวนการเริ่มสร้างที่อยู่อาศัยในเขตเมืองของแคนาดารายไตรมาส ค.ศ. 1960–2001 (<code>Hstarts</code>)</p>
+<div class="rcell" data-title="Figure 2.1 Hstarts" data-h="340"><textarea>
+data(Hstarts, package = "Ecdat")
+x <- Hstarts                     # เป็น ts รายไตรมาส เริ่ม 1960 Q1 (หน่วยเป็น log)
+par(mfrow = c(1, 3))
+plot(x, xlab = "year", ylab = "log(starts)", main = "(a)")
+acf(x, main = "(b)", xlab = "lag (years)")
+boxplot(x ~ cycle(x), xlab = "quarter", ylab = "log(starts)", main = "(c)")
+</textarea></div>
+<p>อนุกรมมีฤดูกาลชัดเจน ค่าในไตรมาสที่ 1 ต่ำกว่าไตรมาสอื่นมาก สูงสุดในไตรมาสที่ 2 แล้วลดลงเล็กน้อยในสองไตรมาสสุดท้าย ACF ที่ lag ซึ่งเป็นผลคูณของ 4 มีค่าสูงและลดลงช้า นอกจากนี้ยังไม่แน่ชัดว่าอนุกรมย่อยของแต่ละไตรมาสกลับสู่ค่าเฉลี่ยคงที่หรือไม่</p>
+<p>อนุกรมบางชุดไม่นิ่งเฉพาะด้านฤดูกาล เช่น อุณหภูมิเฉลี่ยรายเดือนของเมืองในเขตอบอุ่น เมื่อดูเฉพาะเดือนกรกฎาคมของทุกปีจะพบว่ากลับสู่ค่าเฉลี่ย</p>
+
+<h3>การหาผลต่างแบบฤดูกาลและไม่ใช่ฤดูกาล</h3>
+<p>ให้ \(s\) เป็นคาบของฤดูกาล (\(s=4\) สำหรับรายไตรมาส และ \(s=12\) สำหรับรายเดือน) seasonal differencing คือ</p>
+<div class="formula">$$\Delta_s=1-B^s,\qquad \Delta_sY_t=Y_t-Y_{t-s}$$</div>
+<div class="callout warn">\(\Delta_s=1-B^s\) เป็นผลต่างตามฤดูกาลอันดับหนึ่ง ส่วน \(\Delta^s=(1-B)^s\) เป็นผลต่างไม่ใช่ฤดูกาลอันดับ \(s\) เช่น \(\Delta_2Y_t=Y_t-Y_{t-2}\) แต่ \(\Delta^2Y_t=Y_t-2Y_{t-1}+Y_{t-2}\)</div>
+<p>ใช้ทั้งสองแบบร่วมกันได้ และลำดับไม่มีผล</p>
+<div class="formula">$$\Delta(\Delta_sY_t)=\Delta_s(\Delta Y_t)=(Y_t-Y_{t-s})-(Y_{t-1}-Y_{t-s-1})$$</div>
+<div class="rcell" data-title="Figure 2.2 ผลต่างสามแบบของ Hstarts" data-h="620"><textarea>
+par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
+plot(diff(x), main = "nonseasonal differencing");  acf(diff(x), main = "")
+plot(diff(x, 4), main = "seasonal differencing");  acf(diff(x, 4), main = "")
+plot(diff(diff(x, 1), 4), main = "seasonal & nonseasonal")
+acf(diff(diff(x, 1), 4), main = "")
+</textarea></div>
+<p>การหาผลต่างแบบไม่ใช่ฤดูกาลเพียงอย่างเดียวไม่ขจัดความไม่นิ่งตามฤดูกาล อนุกรมที่หาผลต่างตามฤดูกาลดูนิ่ง จึงจำเป็นต้องใช้เฉพาะผลต่างตามฤดูกาล แต่การใช้ทั้งสองแบบให้ ACF ที่ง่ายกว่าและอาจได้ตัวแบบที่ประหยัดพารามิเตอร์กว่า</p>
+
+<h3>ตัวแบบ ARIMA แบบคูณ (multiplicative)</h3>
+<p>ตัวแบบ ARIMA\(\{(p,d,q)\times(p_s,d_s,q_s)_s\}\) คูณส่วน AR ส่วน MA และส่วนผลต่างของตัวแบบไม่มีฤดูกาลกับตัวแบบฤดูกาล</p>
+<div class="formula">$$(1-\phi_1B-\cdots-\phi_pB^p)\{1-\phi_1^*B^s-\cdots-\phi_{p_s}^*(B^s)^{p_s}\}\{\Delta^d(\Delta_s^{d_s}Y_t)-\mu\}$$</div>
+<div class="formula">$$=(1+\theta_1B+\cdots+\theta_qB^q)\{1+\theta_1^*B^s+\cdots+\theta_{q_s}^*(B^s)^{q_s}\}\epsilon_t$$</div>
+<p>ถ้าใช้เฉพาะส่วนฤดูกาลกับข้อมูลรายเดือน จะได้กระบวนการ 12 ชุดที่เป็นอิสระกัน ชุดละหนึ่งเดือน ส่วนที่ไม่ใช่ฤดูกาลทำหน้าที่เชื่อม 12 ชุดนี้เข้าด้วยกัน</p>
+
+<h3>ตัวอย่าง: ARIMA{(1,1,1)×(0,1,1)₄} ของ Hstarts</h3>
+<div class="rcell" data-title="Example 2.1 ตัวแบบและค่าพยากรณ์ 4 ปี" data-h="400"><textarea>
+fit1 <- arima(x, c(1,1,1), seasonal = list(order = c(1,1,1), period = 4))
+fit2 <- arima(x, c(1,1,1), seasonal = list(order = c(0,1,1), period = 4))
+fit2
+c(AIC_111x111 = AIC(fit1), AIC_111x011 = AIC(fit2))
+Box.test(residuals(fit2), lag = 12, type = "Ljung", fitdf = 3)
+p <- predict(fit2, n.ahead = 16)
+plot(window(x, start = 1992), xlim = c(1992, 2006), ylim = c(8.4, 10.1), type = "o", pch = 20,
+     xlab = "year", ylab = "log(starts)")
+lines(p$pred, type = "o", pch = 8, col = "red")
+lines(p$pred + 1.96*p$se, col = "blue"); lines(p$pred - 1.96*p$se, col = "blue")
+</textarea></div>
+<p>ตัวแบบทั้งสองให้ residual ที่ผ่านการทดสอบ Ljung–Box จึงเลือกตัวแบบที่มีพารามิเตอร์น้อยกว่าหนึ่งตัว ตัวแบบที่ได้คือ</p>
+<div class="formula">$$(1-0.675B)Y_t^*=(1-0.890B)(1-0.822B^4)\epsilon_t,\qquad Y_t^*=\Delta(\Delta_4Y_t),\quad \hat\sigma_\epsilon^2=0.0261$$</div>
+
+<h3>ตัวอย่าง: AirPassengers</h3>
+<p>เมื่อขนาดการแกว่งตามฤดูกาลเพิ่มขึ้นตามระดับ ต้องแปลงข้อมูลก่อนหาผลต่าง log ทำให้ขนาดการแกว่งคงที่ ตัวแบบ ARIMA\(\{(0,1,1)\times(0,1,1)_{12}\}\) ของ log ให้ผลที่ประหยัดพารามิเตอร์</p>
+<div class="rcell" data-title="log(AirPassengers) และตัวแบบ (0,1,1)×(0,1,1)₁₂" data-h="560"><textarea>
+lap <- log(AirPassengers)
+fitAP <- auto.arima(lap); fitAP
+Box.test(fitAP$residuals, lag = 24, type = "Ljung", fitdf = 2)
+par(mfrow = c(2, 1), mar = c(4, 4, 3, 1))
+plot(lap, ylab = "log(passengers)")
+plot(forecast(fitAP, h = 36), include = 72, ylab = "log(passengers)")
+</textarea></div>
+
+<h2>2.2 การแปลง Box–Cox สำหรับอนุกรมเวลา</h2>
+<p>นอกจากเลือกการแปลงด้วยการลองผิดลองถูก สามารถเลือกพารามิเตอร์ \(\alpha\) ด้วย maximum likelihood ร่วมกับพารามิเตอร์ของ ARIMA</p>
+<div class="formula">$$Y^{(\alpha)}=\begin{cases}(Y^\alpha-1)/\alpha,&amp;\alpha\ne0\\ \log Y,&amp;\alpha=0\end{cases}$$</div>
+<div class="formula">$$(\Delta^dY_t^{(\alpha)}-\mu)=\phi_1(\Delta^dY_{t-1}^{(\alpha)}-\mu)+\cdots+\phi_p(\Delta^dY_{t-p}^{(\alpha)}-\mu)+\epsilon_t+\theta_1\epsilon_{t-1}+\cdots+\theta_q\epsilon_{t-q}$$</div>
+<p>ตัวแบบนี้กำหนดว่าหลังการแปลง อนุกรมเป็น ARIMA ที่มี Gaussian noise และความแปรปรวนคงที่ ใช้กับ seasonal ARIMA ได้เช่นกัน</p>
+<div class="rcell" data-title="ผลของ α ต่อ AirPassengers" data-h="340" data-params='[{"name":"alpha","label":"α","min":-1,"max":1.5,"step":0.1,"value":1}]'><textarea>
+alpha <- {{alpha}}
+z <- if (abs(alpha) < 1e-8) log(AirPassengers) else (AirPassengers^alpha - 1)/alpha
+plot(z, ylab = "transformed", main = paste("alpha =", alpha))
+# พิสัยภายในปี
+amp <- tapply(as.numeric(z), floor(time(z) + 1e-6), function(v) diff(range(v)))
+cat("พิสัยภายในปี ค.ศ. 1960 หารด้วยพิสัยใน ค.ศ. 1949 =", round(amp[[12]]/amp[[1]], 2), "\n")
+</textarea></div>
+<div class="rcell" data-title="Example 2.2 Profile likelihood ของ α สำหรับจำนวนการเริ่มสร้างที่อยู่อาศัย" data-h="360"><textarea>
+bc <- boxcox_arima(exp(Hstarts), order = c(1,1,1),
+     seasonal = list(order = c(1,1,1), period = 4))
+bc
+</textarea></div>
+<p>MLE คือ 0.34 และช่วงความเชื่อมั่น 95% จากเซลล์นี้คือประมาณ 0.12 ถึง 0.57 (คู่มืออ่านจากกราฟได้ประมาณ 0.15 ถึง 0.55) รากที่สอง (\(\alpha=0.5\)) อยู่ในช่วง ส่วน log (\(\alpha=0\)) อยู่นอกช่วงเล็กน้อย แต่ log ให้ผลที่ใช้ได้ในตัวอย่าง 2.1 จึงอาจคงไว้</p>
+<div class="callout">การแปลงข้อมูลทำให้ความผันแปรบางชนิดคงที่ เช่น การแกว่งที่เพิ่มตามระดับของอนุกรม แต่ไม่ขจัดการเกาะกลุ่มของความผันผวนในอนุกรมที่มีค่าเฉลี่ยใกล้ศูนย์ เช่น ผลตอบแทนหุ้น กรณีหลังใช้ตัวแบบ GARCH ใน TSA 3</div>
+
+<h2>2.3 อนุกรมเวลากับการถดถอย</h2>
+<p>ตัวแบบการถดถอยพหุคูณสมมติว่า error เป็นอิสระกัน เมื่อข้อมูลเป็นอนุกรมเวลา error มักมีสหสัมพันธ์ เรียกว่า <b>residual correlation</b> ซึ่งทำให้ standard error และช่วงความเชื่อมั่นไม่ถูกต้อง ความน่าจะเป็นครอบคลุมจริงอาจต่ำกว่าค่าที่ระบุมาก แก้ได้สองวิธี คือปรับเมทริกซ์ความแปรปรวนร่วมของค่าประมาณ (หัวข้อ HAC) หรือใช้ตัวแบบ ARMA กับ noise</p>
+
+<h3>Residual correlation และ spurious regression</h3>
+<p>ถ้า residual เป็นกระบวนการอินทิเกรต ตัวประมาณ least squares ไม่มีความคงเส้นคงวา (not consistent) คือไม่ลู่เข้าสู่ค่าจริงเมื่อขนาดตัวอย่างเพิ่มขึ้น การถดถอย I(1) บน I(1) ที่เป็นอิสระกันอาจให้ผลที่มีนัยสำคัญสูงทั้งที่ค่าจริงเป็นศูนย์ เรียกว่า <b>spurious regression</b></p>
+<p>ตรวจ residual correlation ด้วย ACF ของ residual และการทดสอบ <b>Durbin–Watson</b> ซึ่งมีสมมติฐานว่างว่าสหสัมพันธ์ในตัว \(p\) ค่าแรกเป็นศูนย์ ฟังก์ชัน <code>durbinWatsonTest()</code> คำนวณ p-value ด้วย bootstrap</p>
+
+<div class="rcell" data-title="Example 2.3 การเปลี่ยนแปลงของอัตราดอกเบี้ยรายสัปดาห์" data-h="560"><textarea>
+dat <- WeekInt
+cm10_dif <- diff(dat$cm10); aaa_dif <- diff(dat$aaa); cm30_dif <- diff(dat$cm30)
+fit <- lm(aaa_dif ~ cm10_dif + cm30_dif)
+durbinWatsonTest(fit)
+auto.arima(resid(fit), ic = "bic"); auto.arima(resid(fit), ic = "aic")
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+qqnorm(resid(fit), datax = TRUE, main = "(a) normal plot", pch = 20)
+qqline(resid(fit), datax = TRUE, col = "red")
+qqplot(resid(fit), qt(ppoints(880), 2.99)*0.0402, main = "(b) t-plot, df = 2.99",
+     xlab = "resid", ylab = "t quantiles", pch = 20); abline(0, 1, col = "red")
+acf(resid(fit), main = "(c)"); plot(fitted(fit), resid(fit), main = "(d)", pch = 20)
+</textarea></div>
+<p>Residual มีหางหนาใกล้เคียงกับการแจกแจง \(t\) ที่มี 2.99 degrees of freedom p-value ของ Durbin–Watson มีค่าประมาณ 0.01 และเปลี่ยนเล็กน้อยในแต่ละครั้งเพราะการสุ่มของ bootstrap BIC เลือก white noise แต่ AIC เลือก MA(3) ขนาดตัวอย่าง 880 เพียงพอที่จะตรวจพบสหสัมพันธ์ขนาดเล็ก สหสัมพันธ์ที่พบจึงมีความสำคัญในทางปฏิบัติน้อย</p>
+
+<h4>การถดถอยโดยไม่หาผลต่าง</h4>
+<p>พิจารณา \(Y_t=\alpha+\beta_0t+\beta_1X_t+\epsilon_t\) เมื่อหาผลต่างจะได้ \(\Delta Y_t=\beta_0+\beta_1\Delta X_t+\Delta\epsilon_t\) ความชันของแนวโน้มเวลากลายเป็น intercept และ \(\beta_1\) ไม่เปลี่ยน ถ้า \(\epsilon_t\) เป็น I(1) การถดถอยของอนุกรมเดิมไม่ให้ตัวประมาณที่คงเส้นคงวา แต่การถดถอยของผลต่างให้</p>
+<div class="rcell" data-title="Example 2.4 อนุกรมเดิมเทียบกับผลต่าง" data-h="340"><textarea>
+fit_lev <- lm(aaa ~ cm10 + cm30, data = dat)
+round(summary(fit_lev)$coef, 4)
+round(summary(fit)$coef, 4)
+adf.test(resid(fit_lev)); kpss.test(resid(fit_lev))
+par(mfrow = c(1, 2)); plot(resid(fit_lev), type = "l", ylab = "Residuals")
+acf(resid(fit_lev), main = "")
+</textarea></div>
+<p>Residual ของอนุกรมเดิมมีสหสัมพันธ์สูงมากและอาจไม่นิ่ง ADF ไม่ปฏิเสธ unit root และ KPSS ปฏิเสธความนิ่ง ความชันของ <code>cm30</code> คือ 0.650 สำหรับอนุกรมเดิม และ 0.297 สำหรับผลต่าง ซึ่งต่างกันมากเมื่อเทียบกับ standard error ส่วน intercept ของสมการผลต่างไม่มีนัยสำคัญ (p-value 0.97) จึงไม่จำเป็นต้องมีแนวโน้มเวลาในสมการเดิม</p>
+
+<h4>การจำลอง: AR(1) สองชุดที่เป็นอิสระกัน</h4>
+<div class="rcell" data-title="Example 2.5 Spurious regression" data-h="200"><textarea>
+set.seed(997711)
+n <- 200
+for (i in 1:4) {
+  x <- arima.sim(list(order = c(1,0,0), ar = .99), n = n)
+  y <- arima.sim(list(order = c(1,0,0), ar = .99), n = n)
+  cat("ชุดที่", i, "\n")
+  print(signif(rbind(levels = summary(lm(y ~ x))$coef[2, ],
+       differences = summary(lm(diff(y) ~ diff(x)))$coef[2, ]), 3))
+}
+</textarea></div>
+<p>ความชันจริงเป็นศูนย์ การถดถอยของอนุกรมเดิมให้ p-value ต่ำมากทุกครั้ง แต่การถดถอยของผลต่างให้ความชันใกล้ศูนย์และ p-value สูง เซลล์ต่อไปแสดงสัดส่วนการปฏิเสธ \(H_0\) เมื่อ \(\phi\) เปลี่ยน</p>
+<div class="rcell" data-title="อัตราการปฏิเสธ H₀ ที่ระดับ 0.05 เมื่อความชันจริงเป็นศูนย์" data-h="360" data-params='[{"name":"phi","label":"φ","min":0,"max":1,"step":0.05,"value":0.95},{"name":"n","label":"n","min":50,"max":500,"step":50,"value":200}]'><textarea>
+phi <- {{phi}}; n <- {{n}}
+gen <- function() as.numeric(filter(rnorm(n + 100), phi, "recursive"))[101:(n + 100)]
+pv <- function(x, y) { k <- length(x) - 2; r <- cor(x, y)
+  2*pt(-abs(r*sqrt(k/(1 - r^2))), k) }
+set.seed(1)
+P <- replicate(1000, { x <- gen(); y <- gen(); c(pv(x, y), pv(diff(x), diff(y))) })
+rej <- rowMeans(P < 0.05); names(rej) <- c("levels", "differences"); rej
+hist(P[1, ], breaks = 20, main = paste("p-values, levels, phi =", phi), xlab = "p-value")
+</textarea></div>
+<p>เมื่อ noise นิ่ง ทางเลือกอื่นนอกจากการหาผลต่างคือใช้ตัวแบบ ARMA กับ noise</p>
+
+<h3>Standard error แบบ HC และ HAC</h3>
+<p>ถ้า \(\operatorname{COV}(\epsilon)=\Sigma_\epsilon\ne\sigma_\epsilon^2I\) จะได้</p>
+<div class="formula">$$\operatorname{COV}(\hat\beta\mid X)=(X^TX)^{-1}X^T\Sigma_\epsilon X(X^TX)^{-1}$$</div>
+<p>ถ้า \(\epsilon_t\) เป็น AR(1) สมาชิก \((i,j)\) ของ \(\Sigma_\epsilon\) คือ \(\sigma_\epsilon^2\phi^{|i-j|}\) เซลล์นี้แสดงอัตราส่วน SE ที่คำนวณโดยสมมติว่าเป็นอิสระ ต่อ SE ที่ถูกต้อง เมื่อ \(X\) มี 21 ค่าห่างเท่ากันระหว่าง −10 กับ 10</p>
+<div class="rcell" data-title="Example 2.6 การถดถอยที่ error เป็น AR(1)" data-h="380"><textarea>
+X <- cbind(1, -10:10); XtXi <- solve(crossprod(X)); ph <- seq(-0.75, 0.75, 0.25)
+se <- t(sapply(ph, function(f) sqrt(diag(XtXi %*% t(X) %*% f^abs(outer(1:21, 1:21,
+     "-")) %*% X %*% XtXi))))
+ratio <- sweep(1/se, 2, se[4, ], "*"); colnames(ratio) <- c("intercept", "slope")
+round(cbind(phi = ph, ratio), 3)
+matplot(ph, ratio, type = "o", pch = c(1, 8), lty = 1:2, col = 1:2, xlab = expression(phi),
+     ylab = "SE ratio"); abline(h = 1, lty = 3)
+legend("topright", c("intercept", "slope"), pch = c(1, 8), lty = 1:2, col = 1:2)
+</textarea></div>
+<p>ถ้า \(\phi\) เป็นลบ SE ที่สมมติความเป็นอิสระมีค่ามากเกินจริง ถ้า \(\phi\) เป็นบวก SE มีค่าน้อยเกินจริง เมื่อ \(\phi=0.75\) SE ที่ได้มีค่าเพียงประมาณครึ่งหนึ่งของค่าที่ถูกต้องหรือน้อยกว่า</p>
+<p>เมื่อความขึ้นต่อกันของ error ไม่สูงเกินไป ตัวประมาณ least squares ยังคงเส้นคงวา และประมาณ standard error ได้ด้วยตัวประมาณสองแบบ</p>
+<ul>
+<li><b>HC (heteroskedasticity consistent):</b> \((X^TX)^{-1}\hat C_{HC}(X^TX)^{-1}\) โดย \(\hat C_{HC}=\sum_i\hat\epsilon_i^2X_iX_i^T\)</li>
+<li><b>HAC (heteroskedasticity and autocorrelation consistent):</b> แทน \(\hat C_{HC}\) ด้วย</li>
+</ul>
+<div class="formula">$$\hat C_{HAC}=\hat C_{HC}+\sum_{\ell=1}^{L}w_\ell\sum_{i=\ell+1}^{n}\left(X_i\hat\epsilon_i\hat\epsilon_{i-\ell}X_{i-\ell}^T+X_{i-\ell}\hat\epsilon_{i-\ell}\hat\epsilon_iX_i^T\right),\qquad w_\ell=1-\frac{\ell}{L+1}$$</div>
+<p>\(w_\ell\) คือน้ำหนัก Bartlett ใน R ใช้ <code>NeweyWest()</code> โดย <code>lag = 0</code> ให้ HC และ <code>lag = L</code> ให้ HAC</p>
+<div class="rcell" data-title="Example 2.7 OLS, HC และ HAC" data-h="200"><textarea>
+library(sandwich)
+b <- coef(fit)
+se_ols <- summary(fit)$coef[, 2]
+se_hc  <- sqrt(diag(NeweyWest(fit, lag = 0, prewhite = FALSE)))
+se_hac <- sqrt(diag(NeweyWest(fit, lag = 3, prewhite = FALSE)))
+round(cbind(Estimate = b, SE_OLS = se_ols, t_OLS = b/se_ols, SE_HC = se_hc, t_HC = b/se_hc,
+            SE_HAC3 = se_hac, t_HAC3 = b/se_hac), 4)
+</textarea></div>
+<p>SE แบบ HC และ HAC ของ <code>cm10_dif</code> และ <code>cm30_dif</code> มีค่าประมาณ 1.6–1.8 เท่าของ SE แบบ OLS ค่า t จึงลดลง แต่ทั้งสองตัวแปรยังมีนัยสำคัญทางสถิติ ในตัวอย่างนี้ข้อสรุปไม่เปลี่ยน</p>
+
+<h3>การถดถอยเชิงเส้นที่ error เป็น ARMA</h3>
+<p>แทนข้อสมมติว่า noise เป็นอิสระด้วยข้อสมมติที่อ่อนกว่า คือ noise นิ่งแต่อาจมีสหสัมพันธ์ เรียกว่าตัวแบบ <b>ARMAX</b> โดย X หมายถึงตัวแปรถดถอยภายนอก (exogenous)</p>
+<div class="formula">$$Y_t=\beta_0+\beta_1X_{t,1}+\cdots+\beta_pX_{t,p}+\epsilon_t$$</div>
+<div class="formula">$$(1-\phi_1B-\cdots-\phi_pB^p)\epsilon_t=(1+\theta_1B+\cdots+\theta_qB^q)u_t,\qquad u_t\ \text{เป็น white noise}$$</div>
+
+<h4>ตัวอย่าง: ความต้องการไอศกรีม</h4>
+<p>ข้อมูล <code>Icecream</code> มี 30 ค่า ราย 4 สัปดาห์ ระหว่าง ค.ศ. 1951–1953 ตัวแปรคือ <code>cons</code> ปริมาณบริโภคต่อคน (pints) <code>income</code> รายได้ครอบครัวเฉลี่ยต่อสัปดาห์ (ดอลลาร์) <code>price</code> ราคาต่อ pint และ <code>temp</code> อุณหภูมิเฉลี่ย (°F)</p>
+<div class="rcell" data-title="Example 2.8 ตัวแบบสามแบบของ noise" data-h="320"><textarea>
+fit_ic_lm <- lm(cons ~ income + price + temp, data = Icecream)
+round(summary(fit_ic_lm)$coef, 4)
+durbinWatsonTest(fit_ic_lm)
+Xr <- with(Icecream, cbind(income, price, temp))
+ar1 <- arima(Icecream$cons, order = c(1,0,0), xreg = Xr); ar1
+ma1 <- arima(Icecream$cons, order = c(0,0,1), xreg = Xr); ma1
+rbind(AIC = c(AR1 = AIC(ar1), MA1 = AIC(ma1)), BIC = c(BIC(ar1), BIC(ma1)))
+par(mfrow = c(1, 3))
+acf(resid(fit_ic_lm), main = "indep. noise"); acf(resid(ar1), main = "AR(1) noise")
+acf(resid(ma1), main = "MA(1) noise")
+</textarea></div>
+<div class="rcell" data-title="กราฟอนุกรมเวลาของตัวแปรทั้งสี่" data-h="460"><textarea>
+plot(ts(Icecream[, c("cons", "temp", "income", "price")]), main = "", xlab = "index")
+</textarea></div>
+<p>Durbin–Watson ปฏิเสธสมมติฐานว่า noise ไม่มีสหสัมพันธ์ ทั้ง AR(1) และ MA(1) ขจัดสหสัมพันธ์ใน residual ได้ และ AIC ใกล้เคียงกัน แต่ให้ข้อสรุปเรื่องรายได้ต่างกัน เมื่อ noise เป็นอิสระหรือเป็น MA(1) ผลของรายได้มีนัยสำคัญ เมื่อ noise เป็น AR(1) ผลของรายได้ใกล้ศูนย์</p>
+<p>คำอธิบายที่เป็นไปได้คือ <code>cons</code> มีแนวโน้มเพิ่มขึ้นเล็กน้อย ซึ่งอธิบายได้ทั้งจากแนวโน้มของรายได้และจากสหสัมพันธ์ในตัวของ noise แบบ AR(1) ที่คงอยู่นาน (\(0.732^4=0.287\) ที่ lag 4) ข้อมูล 30 ค่าไม่เพียงพอที่จะแยกสองผลนี้ สรุปได้ว่าการบริโภคเพิ่มขึ้นตามอุณหภูมิ ไม่ขึ้นกับราคาอย่างชัดเจนในช่วงราคาที่แคบของข้อมูลนี้ และยังไม่แน่ชัดว่าเพิ่มตามรายได้หรือไม่</p>
+
+<h2>2.4 อนุกรมเวลาหลายตัวแปร</h2>
+<p>ให้ \(\boldsymbol Y_t=(Y_{1,t},\dots,Y_{d,t})'\) เป็นเวกเตอร์ของปริมาณ \(d\) ตัวที่วัด ณ เวลา \(t\) นิยามความนิ่งเหมือนกรณีตัวแปรเดียว คือการแจกแจงร่วมไม่เปลี่ยนเมื่อเลื่อนเวลา</p>
+<h3>Cross-correlation function (CCF)</h3>
+<div class="formula">$$\rho_{Y_j,Y_i}(h)=\operatorname{Corr}\{Y_j(t),Y_i(t-h)\},\qquad \rho_{Y_j,Y_i}(h)=\rho_{Y_i,Y_j}(-h)$$</div>
+<p>CCF คือสหสัมพันธ์ระหว่าง \(Y_j\) ณ เวลา \(t\) กับ \(Y_i\) ณ เวลาก่อนหน้า \(h\) หน่วย CCF ไม่สมมาตรใน \(h\) ต่างจาก ACF CCF แสดงความสัมพันธ์ทางสถิติ ไม่ใช่ความเป็นเหตุเป็นผล</p>
+<div class="rcell" data-title="Example 2.9 การเปลี่ยนแปลงของ log(CPI) และ log(IP)" data-h="560"><textarea>
+CPI_diff1 <- diff(log(CPI_IP_level[, "cpi"])); IP_diff1 <- diff(log(CPI_IP_level[, "ip"]))
+layout(rbind(c(1, 2), c(3, 3)))
+plot(CPI_diff1, main = "diff log(CPI)", ylab = "")
+plot(IP_diff1, main = "diff log(IP)", ylab = "")
+ccf(as.numeric(CPI_diff1), as.numeric(IP_diff1), main = "corr{dcpi(t), dip(t - lag)}",
+     ylab = "CCF")
+</textarea></div>
+<p>สหสัมพันธ์ที่มีขนาดมากที่สุดอยู่ที่ lag ติดลบและมีค่าเป็นลบ หมายความว่าการเปลี่ยนแปลงของ CPI ที่สูงกว่าค่าเฉลี่ยทำนายการเปลี่ยนแปลงของ IP ในอนาคตที่ต่ำกว่าค่าเฉลี่ย</p>
+
+<h3>White noise หลายตัวแปรและการทดสอบ Ljung–Box</h3>
+<p>\(\boldsymbol Y_t\) เป็น weak WN\((\boldsymbol\mu,\boldsymbol\Sigma)\) ถ้าค่าเฉลี่ยและเมทริกซ์ความแปรปรวนร่วมคงที่ และทุกองค์ประกอบของ \(\boldsymbol Y_t\) ไม่มีสหสัมพันธ์กับทุกองค์ประกอบของ \(\boldsymbol Y_s\) เมื่อ \(t\ne s\) ถ้า \(\boldsymbol\Sigma\) ไม่เป็นเมทริกซ์ทแยงมุม องค์ประกอบ ณ เวลาเดียวกันมีสหสัมพันธ์กันได้</p>
+<p>ACF หลายตัวแปรประกอบด้วย ACF ของแต่ละอนุกรมบนแนวทแยง และ CCF นอกแนวทแยง การทดสอบ Ljung–Box หลายตัวแปรมีสมมติฐานว่าง \(H_0:\boldsymbol\rho(1)=\cdots=\boldsymbol\rho(K)=\boldsymbol0\)</p>
+<div class="rcell" data-title="ACF หลายตัวแปรและ mLjungBox" data-h="560"><textarea>
+CPI_IP <- cbind(cpi = as.numeric(CPI_diff1), ip = as.numeric(IP_diff1))
+acf(CPI_IP)
+mLjungBox(CPI_IP, lag = 10)
+</textarea></div>
+
+<h3>ARMA หลายตัวแปรและ vector AR (VAR)</h3>
+<div class="formula">$$\boldsymbol Y_t-\boldsymbol\mu=\boldsymbol\Phi_1(\boldsymbol Y_{t-1}-\boldsymbol\mu)+\cdots+\boldsymbol\Phi_p(\boldsymbol Y_{t-p}-\boldsymbol\mu)+\boldsymbol\epsilon_t+\boldsymbol\Theta_1\boldsymbol\epsilon_{t-1}+\cdots+\boldsymbol\Theta_q\boldsymbol\epsilon_{t-q}$$</div>
+<p>กรณี \(q=0\) เรียกว่า VAR(p) สำหรับ AR(1) สองตัวแปร</p>
+<div class="formula">$$\begin{aligned}Y_{1,t}&amp;=\mu_1+\phi_{1,1}(Y_{1,t-1}-\mu_1)+\phi_{1,2}(Y_{2,t-1}-\mu_2)+\epsilon_{1,t}\\Y_{2,t}&amp;=\mu_2+\phi_{2,1}(Y_{1,t-1}-\mu_1)+\phi_{2,2}(Y_{2,t-1}-\mu_2)+\epsilon_{2,t}\end{aligned}$$</div>
+<p>\(\phi_{i,j}\) คือขนาดอิทธิพลของ \(Y_{j,t-1}\) ต่อ \(Y_{i,t}\) เมื่อ \(\boldsymbol\mu=\boldsymbol0\) ได้ \(E(\boldsymbol Y_t\mid\boldsymbol Y_{t-k})=\boldsymbol\Phi^k\boldsymbol Y_{t-k}\) VAR(1) นิ่งก็ต่อเมื่อค่าลักษณะเฉพาะ (eigenvalue) ทุกค่าของ \(\boldsymbol\Phi\) มีค่าสัมบูรณ์น้อยกว่า 1</p>
+<div class="rcell" data-title="Example 2.10 VAR ของ (Δcpi, Δip)" data-h="560"><textarea>
+arFit <- ar(CPI_IP, order.max = 10)
+round(arFit$aic, 2)                                      # AIC ลบด้วยค่าต่ำสุด
+arFit1 <- ar(CPI_IP, order.max = 1); arFit1
+colMeans(CPI_IP)
+bPhi <- arFit1$ar[1, , ]; abs(eigen(bPhi)$values)
+P <- diag(2)
+for (k in 1:5) { P <- P %*% bPhi; cat("Phi^", k, "\n", sep = ""); print(signif(P, 2)) }
+acf(na.omit(arFit1$resid))
+</textarea></div>
+<p>AIC ต่ำสุดที่ \(p=5\) แต่ AR(1) มีค่าใกล้เคียงมาก (ต่างกัน 0.17) และ BIC ให้ AR(1) ดีกว่าอย่างชัดเจน จึงใช้ AR(1) \(\hat\Phi_{1,2}\approx0.01\) แสดงว่า IP ในอดีตแทบไม่มีอิทธิพลต่อ CPI ส่วน \(\hat\Phi_{2,1}=-0.330\) แสดงว่า CPI ในอดีตสัมพันธ์กับ IP ในทางลบ สอดคล้องกับ CCF</p>
+<p>สมาชิก (2,1) ของ \(\hat\Phi^k\) สำหรับ \(k=2,\dots,5\) คือ −0.35, −0.30, −0.24 และ −0.18 ลดลงสู่ศูนย์อย่างช้า ๆ เหมือน CCF จึงอธิบายได้ว่าเหตุใด AR(1) จึงเหมาะกับข้อมูล ACF และ CCF ของ residual มีค่าน้อยที่ lag ไม่เป็นศูนย์</p>
+<div class="callout">การคำนวณ BIC จากผลของ <code>ar()</code> ใช้ BIC = AIC + \(\{\log(n)-2\}\times\) (จำนวนพารามิเตอร์) สำหรับ VAR(p) ที่มี \(d\) ตัวแปร จำนวนสัมประสิทธิ์คือ \(pd^2\)</div>
+
+<h3>การพยากรณ์ด้วย VAR</h3>
+<div class="formula">$$\hat{\boldsymbol Y}_{n+h}=\hat{\boldsymbol\mu}+\hat{\boldsymbol\Phi}_1(\hat{\boldsymbol Y}_{n+h-1}-\hat{\boldsymbol\mu})+\cdots+\hat{\boldsymbol\Phi}_p(\hat{\boldsymbol Y}_{n+h-p}-\hat{\boldsymbol\mu}),\qquad \text{VAR(1): }\ \hat{\boldsymbol Y}_{n+h}=\hat{\boldsymbol\mu}+\hat{\boldsymbol\Phi}^h(\boldsymbol Y_n-\hat{\boldsymbol\mu})$$</div>
+<div class="rcell" data-title="Example 2.11 ค่าพยากรณ์และขอบเขต 95% จากการจำลอง" data-h="380"><textarea>
+mu <- colMeans(CPI_IP); H <- 10; last <- CPI_IP[nrow(CPI_IP), ]; R <- na.omit(arFit1$resid)
+f <- matrix(NA, H + 1, 2); f[1, ] <- last - mu; for (h in 1:H) f[h + 1, ] <- bPhi %*% f[h, ]
+set.seed(1); B <- 5000; S <- array(NA, c(H + 1, 2, B)); S[1, , ] <- last - mu
+for (h in 1:H) S[h + 1, , ] <- bPhi %*% S[h, , ] + t(R[sample(nrow(R), B, TRUE), ])
+par(mfrow = c(1, 2))
+for (i in 1:2) { q <- apply(S[, i, ], 1, quantile, c(.025, .975)) + mu[i]
+  plot(0:H, f[, i] + mu[i], type = "o", ylim = range(q), xlab = "h", ylab = "forecast",
+       main = c("dcpi", "dip")[i])
+  lines(0:H, q[1, ], lty = 2); lines(0:H, q[2, ], lty = 2)
+  abline(h = mu[i], col = "red", lty = 3) }
+</textarea></div>
+<p>ค่าพยากรณ์ลู่เข้าสู่ค่าเฉลี่ยของแต่ละอนุกรม (เส้นประสีแดง) เพราะตัวแบบนิ่ง</p>
+
+<h2>2.5 กระบวนการความจำยาว (Long-memory processes)</h2>
+<h3>เหตุผลที่ต้องใช้</h3>
+<p>ACF ของ ARMA ที่นิ่งลดลงแบบเลขชี้กำลัง \(|\rho(k)|&lt;D|r|^k\) โดย \(|r|&lt;1\) จึงมีความจำสั้น อนุกรมทางการเงินหลายชุดมี ACF ที่ลดลงช้าแบบพหุนาม (บางครั้งเรียกว่า hyperbolic) คือ \(\rho(k)\sim Dk^{-\alpha}\) โดย \(\alpha>0\) เรียกว่ามีความจำยาว</p>
+<h3>Fractional differencing</h3>
+<p>ขยายนิยามของ \(\Delta^d=(1-B)^d\) ให้ใช้กับ \(d\) ที่ไม่เป็นจำนวนเต็มและ \(d>-1\) ด้วยอนุกรมเทย์เลอร์</p>
+<div class="formula">$$\Delta^dY_t=\sum_{k=0}^{\infty}\binom dk(-1)^kY_{t-k},\qquad \binom dk=\frac{d(d-1)\cdots(d-k+1)}{k!}$$</div>
+<h3>กระบวนการ FARIMA</h3>
+<p>\(Y_t\) เป็น FARIMA(p, d, q) หรือ ARFIMA ถ้า \(\Delta^dY_t\) เป็น ARMA(p, q)</p>
+<table class="t">
+<tr><th>ช่วงของ \(d\)</th><th>คุณสมบัติ</th></tr>
+<tr><td>\(-1/2&lt;d&lt;1/2\)</td><td>นิ่ง</td></tr>
+<tr><td>\(0&lt;d&lt;1/2\)</td><td>นิ่งและมีความจำยาว</td></tr>
+<tr><td>\(d\ge1/2\)</td><td>ไม่นิ่ง หาผลต่างอันดับเต็มจำนวนก่อนจึงจะนิ่ง เช่น \(1/2&lt;d&lt;3/2\) ให้ \(\Delta Y_t\) ที่มีอันดับ \(d-1\)</td></tr>
+</table>
+<div class="rcell" data-title="สำรวจ FARIMA(0, d, 0)" data-h="560" data-params='[{"name":"d","label":"d","min":-0.45,"max":1.2,"step":0.05,"value":0.35}]'><textarea>
+d <- {{d}}
+set.seed(09201948)
+# อินทิเกรตเมื่อ d >= 0.5
+x <- if (d < 0.5) simFARIMA0(2500, d) else cumsum(simFARIMA0(2500, d - 1))
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+plot(x, type = "l", xlab = "Time", main = paste("d =", d))
+acf(x, main = paste("ACF, d =", d))
+acf(diffseries(x, d), main = "after fractional differencing (d)")
+acf(diff(x), main = "after first differencing (1)")
+</textarea></div>
+<p>เมื่อ \(d=0.35\) ACF ลดลงต่ำกว่า 0.5 เกือบทันทีแต่คงอยู่เกิน 30 lag ลักษณะนี้พบในกระบวนการนิ่งที่มีความจำยาว กระบวนการความจำสั้นไม่มีสหสัมพันธ์นานเช่นนี้ และกระบวนการไม่นิ่งไม่มี ACF ที่ลดลงต่ำกว่า 0.5 เร็วเช่นนี้ ลองตั้ง \(d=0.7\) การหาผลต่างหนึ่งครั้งให้อนุกรมที่มี \(d=-0.3\) ซึ่งมี \(\rho(1)\) ติดลบ แต่การหาผลต่างด้วย \(d=0.7\) ให้ white noise</p>
+<div class="rcell" data-title="Example 2.12 FARIMA ของอัตราเงินเฟ้อ" data-h="620"><textarea>
+y <- as.vector(Mishkin[, 1])
+fit.frac <- fracdiff(y); fit.frac
+fdiff <- diffseries(y, fit.frac$d)
+auto.arima(fdiff, ic = "bic")
+par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
+plot(y, type = "l", main = "d = 0"); acf(y, main = "")
+f4 <- diffseries(y, 0.4); plot(f4, type = "l", main = "d = 0.4"); acf(f4, main = "")
+plot(diff(y), type = "l", main = "d = 1"); acf(diff(y), main = "")
+</textarea></div>
+<p>ค่าประมาณคือ \(\hat d=0.377\) (คู่มือรายงาน 0.378 จากแพ็กเกจ fracdiff) หลังหาผลต่างด้วยค่านี้ BIC เลือก white noise อัตราเงินเฟ้อจึงใช้ตัวแบบ FARIMA(0, 0.378, 0) ได้ เมื่อหาผลต่างด้วย \(d=1\) สหสัมพันธ์ที่ lag 1 ติดลบ แสดงว่าหาผลต่างมากเกินไป</p>
+<div class="callout">ผลต่างของกระบวนการนิ่งยังคงนิ่ง แต่มักมีโครงสร้างสหสัมพันธ์ซับซ้อนกว่าเดิม จึงไม่ควรหาผลต่างมากเกินไป ถ้าจำกัด \(d\) ให้เป็นจำนวนเต็ม บางครั้งหลีกเลี่ยงไม่ได้ ดังตัวอย่างนี้</div>
+
+<h2>2.6 Bootstrap สำหรับอนุกรมเวลา</h2>
+<p>Resampling ที่ออกแบบสำหรับข้อมูล i.i.d. ใช้กับอนุกรมเวลาโดยตรงไม่ได้ เพราะอนุกรมหนึ่งชุดคือตัวอย่างขนาด 1 จากกระบวนการสุ่ม มีสองแนวทาง</p>
+<ul>
+<li><b>Model-based resampling:</b> จำลองอนุกรมจากตัวแบบที่ปรับแล้ว ถ้าตัวแบบเป็น ARIMA(p, 1, q) ให้จำลอง ARMA(p, q) แล้วบวกสะสม</li>
+<li><b>Block bootstrap:</b> แบ่งอนุกรมเป็นบล็อกของค่าที่ต่อเนื่องกันซึ่งยาวใกล้เคียงกัน สุ่มบล็อกแบบใส่คืน แล้วนำมาต่อกัน เช่น อนุกรมยาว 200 ค่าแบ่งเป็น 10 บล็อก บล็อกละ 20 ค่า ใน R ใช้ <code>tsboot()</code> ของแพ็กเกจ boot</li>
+</ul>
+<p>สหสัมพันธ์เดิมคงอยู่เฉพาะภายในบล็อก จึงควรใช้บล็อกยาว แต่จำนวนบล็อกที่มากให้จำนวนตัวอย่างซ้ำที่เป็นไปได้มากกว่า จึงต้องเลือกให้สมดุล</p>
+<div class="rcell" data-title="Block bootstrap ของ SE ของค่าเฉลี่ย AR(1), φ = 0.8, n = 200" data-h="360" data-params='[{"name":"b","label":"ความยาวบล็อก","min":1,"max":50,"step":1,"value":20}]'><textarea>
+b <- {{b}}; n <- 200; phi <- 0.8
+set.seed(3); x <- as.numeric(arima.sim(list(ar = phi), n))
+blocks <- split(x, ceiling(seq_len(n)/b)); k <- length(blocks)
+boot_mean <- replicate(2000, mean(unlist(blocks[sample(k, k, replace = TRUE)])))
+true_se <- sqrt(sum(toeplitz(phi^(0:(n - 1))/(1 - phi^2))))/n
+c(block_bootstrap = sd(boot_mean), iid_formula = sd(x)/sqrt(n), true_SE = true_se)
+hist(boot_mean, breaks = 30, main = paste("block length =", b), xlab = "bootstrap mean")
+</textarea></div>
+<p>เมื่อความยาวบล็อกเท่ากับ 1 วิธีนี้เป็น bootstrap ปกติและให้ SE ต่ำกว่าค่าจริงมาก</p>
+
+<h2>2.7 สรุป</h2>
+<ul>
+<li>ใช้ผลต่างตามฤดูกาลเมื่ออนุกรมไม่นิ่งตามฤดูกาล ตัวแบบแบบคูณรวมส่วนฤดูกาลและไม่ใช่ฤดูกาล</li>
+<li>แปลงข้อมูลก่อนเมื่อขนาดการแกว่งเปลี่ยนตามระดับ</li>
+<li>การถดถอยอนุกรมไม่นิ่งบนอนุกรมไม่นิ่งอาจเป็น spurious regression ให้ตรวจ residual ทุกครั้ง</li>
+<li>ใช้ HAC standard error หรือตัวแบบ ARMA errors เมื่อ residual มีสหสัมพันธ์แต่นิ่ง</li>
+<li>VAR อธิบายความสัมพันธ์ข้ามอนุกรมและใช้พยากรณ์ร่วมกัน</li>
+<li>FARIMA เป็นทางเลือกระหว่าง I(0) และ I(1) เมื่อ ACF ลดลงช้า</li>
+</ul>
+
+<h2>ปฏิบัติการ R</h2>
+<p>แต่ละข้อมีเซลล์สำหรับเขียนโค้ดและคำตอบ คำตอบที่เป็นข้อความให้เขียนเป็นคอมเมนต์โดยขึ้นต้นบรรทัดด้วย <code>#</code></p>
+<div class="ex"><b>ปฏิบัติการ 2.1</b> (Problem 1–5) ใช้ข้อมูลการบริโภครายไตรมาสของสหราชอาณาจักรที่ไม่ได้ปรับฤดูกาล (ก) ควรหาผลต่างแบบใด และควรแปลง log หรือไม่ (ข) เลือกตัวแบบของ log(consumption) และตรวจ residual (ค) เทียบกับ <code>auto.arima()</code> ที่ใช้ BIC และพยากรณ์ 8 ไตรมาส
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 2.1" data-save="L2.1" data-h="420"><textarea>
+consumption <- IncomeUK[, "consumption"]
+plot(consumption)
+# ฟังก์ชันที่ใช้ได้: diff(), acf(), arima(), auto.arima(), Box.test(), forecast()
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 2.2</b> (Problem 6–8) ถดถอยผลต่างของอัตรา T-bill 1 เดือนบนผลต่างของอัตรา 3 เดือน (ก) residual มีสหสัมพันธ์ในตัวหรือไม่ (ข) เทียบค่า t แบบ OLS, HC และ HAC ที่ lag 1, 2, 3
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 2.2" data-save="L2.2" data-h="360"><textarea>
+tb1_dif <- diff(as.vector(Mishkin[, 3])); tb3_dif <- diff(as.vector(Mishkin[, 4]))
+# ฟังก์ชันที่ใช้ได้: lm(), acf(), Box.test(), NeweyWest(..., lag = , prewhite = FALSE)
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 2.3</b> (Problem 9–11) ใช้ <code>USMacroG</code> ถดถอยผลต่างของอัตราว่างงานบนผลต่างของการใช้จ่ายภาครัฐและการลงทุนภาคเอกชน เทียบ noise แบบอิสระ AR(1), AR(2) และ ARMA(1,1) ด้วย AIC และ BIC
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 2.3" data-save="L2.3" data-h="360"><textarea>
+MacroDiff <- as.data.frame(apply(USMacroG, 2, diff))
+names(MacroDiff)
+# ตัวแปรที่ใช้: unemp, government, invest
+# ฟังก์ชันที่ใช้ได้: arima(..., order = , xreg = ), AIC(), BIC(), acf()
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 2.4</b> (Problem 12–18) ปรับ VAR กับการเปลี่ยนแปลงของอัตราตั๋วเงินคลัง log(GDP) และเงินเฟ้อ (ก) เลือกอันดับด้วย AIC และ BIC (ข) เริ่มจากค่าที่สูงกว่าค่าเฉลี่ย 10% พยากรณ์ \(h=1,2,5\) แล้วเทียบกับค่าเฉลี่ย (ค) ตรวจความนิ่งจากค่าลักษณะเฉพาะของ \(\hat\Phi\) (ใช้ <code>USMacroG</code> แทน <code>TbGdpPi.csv</code> และ <code>MacroVars.csv</code> ที่ไม่มีในสื่อนี้)
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 2.4" data-save="L2.4" data-h="420"><textarea>
+Z <- na.omit(cbind(r = USMacroG[, "tbill"], y = log(USMacroG[, "gdp"]),
+                   pi = USMacroG[, "inflation"]))
+del <- apply(Z, 2, diff)
+# ฟังก์ชันที่ใช้ได้: ar(..., order.max = , aic = ), eigen(), mLjungBox()
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 2.5</b> (Problem 19–21) ใช้ผลต่างของรากที่สองของ CPI (<code>Mishkin</code> คอลัมน์ที่ 5) (ก) มีสัญญาณของความจำยาวหรือไม่ (ข) ประมาณ \(d\) หาผลต่างแบบเศษส่วน และตรวจ ACF (ค) ใช้ <code>auto.arima()</code> ด้วย AIC และ BIC
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 2.5" data-save="L2.5" data-h="360"><textarea>
+cpi <- as.vector(Mishkin[, 5]); DiffSqrtCpi <- diff(sqrt(cpi))
+# ฟังก์ชันที่ใช้ได้: acf(), fracdiff(), diffseries(), auto.arima()
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 2.6</b> (Problem 22–23) Model-based bootstrap จาก ARIMA(2,1,0) ของราคาน้ำส้มแช่แข็ง \(\hat\phi_1=0.2825\), \(\hat\phi_2=0.0570\) (ก) BIC เลือกตัวแบบที่ถูกต้องกี่ครั้งจาก 10 ครั้ง (ข) ประมาณความเอนเอียง ส่วนเบี่ยงเบนมาตรฐาน และ MSE ของตัวประมาณ
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 2.6" data-save="L2.6" data-h="360"><textarea>
+price <- FrozenJuice; n <- length(price)
+# sim() จำลอง ARIMA(2,1,0) หนึ่งชุดยาว n โดยตัด burn-in 20 ค่า
+sim <- function() {
+  eps <- rnorm(n + 20)
+  y <- filter(eps, c(0.2825, 0.0570), "recursive")
+  ts(cumsum(y[21:(n + 20)]), frequency = 12)
+}
+set.seed(1998852)
+# ข้อ (ก) ใช้ auto.arima(sim(), d = 1, D = 0, max.P = 0, max.Q = 0, ic = "bic") ซ้ำ 10 ครั้ง
+# ข้อ (ข) ใช้ arima(sim(), order = c(2, 1, 0)) ซ้ำประมาณ 300 ครั้งด้วย replicate()
+</textarea></div></div>
+
+<h2>แบบฝึกหัด</h2>
+<div class="ex"><b>แบบฝึกหัด 2.A</b> (ข้อ 1–3) คู่มือให้กราฟ ACF ของข้อมูลรายไตรมาส 40 ปี สามชุด แต่ละชุดมีการหาผลต่างสี่แบบ เซลล์นี้ใช้ข้อมูลจำลองสามชุดที่มีลักษณะเดียวกัน แต่ละชุดควรหาผลต่างแบบใด
+<div class="rcell" data-title="ACF ของข้อมูลจำลองสามชุด" data-w="860" data-h="620"><textarea>
+par(mfrow = c(3, 4), mar = c(4, 3, 3, 1))
+for (k in 1:3) { z <- ex2A[, k]        # ชุดที่ k ยาว 160 ไตรมาส
+  acf(z, main = paste("set", k, ": none")); acf(diff(z), main = "nonseasonal")
+  acf(diff(z, 4), main = "seasonal"); acf(diff(diff(z), 4), main = "both") }
+</textarea></div>
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 2.A" data-save="2.A" data-h="360"><textarea>
+# ชุดที่ 1:
+# ชุดที่ 2:
+# ชุดที่ 3:
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 2.B</b> (ข้อ 4) จากตัวอย่าง 2.10 \(\hat{\boldsymbol\mu}=(0.0052,0.0021)'\) และค่าล่าสุดคือ \((0.0017,0.0059)'\) พยากรณ์ \(\Delta ip\) สองค่าถัดไป
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 2.B" data-save="2.B" data-h="360"><textarea>
+Phi <- matrix(c(0.767, -0.330, 0.0112, 0.3014), 2)
+mu <- c(0.0052, 0.0021); yn <- c(0.0017, 0.0059)      # ลำดับ: dcpi, dip
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 2.C</b> (ข้อ 5) ปรับ ARIMA กับ <code>income</code> (คอลัมน์แรกของ <code>IncomeUK</code>) ให้เหตุผลและตรวจ residual
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 2.C" data-save="2.C" data-h="360"><textarea>
+income <- IncomeUK[, "income"]
+plot(income)
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 2.D</b> (ข้อ 6) (ก) หาตัวแบบ ARIMA ของ <code>unemp</code> ใน <code>USMacroG</code> (ข) จำลอง 8 ชุดจากตัวแบบนั้นแล้วใช้ <code>auto.arima()</code> ด้วย BIC นับจำนวนครั้งที่เลือก \(d, D\) ถูก และเลือกตัวแบบถูก
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 2.D" data-save="2.D" data-h="360"><textarea>
+u <- USMacroG[, "unemp"]
+# auto.arima() คืนค่าอันดับใน $orders ค่าประมาณใน $coef และชื่อตัวแบบใน $label
+# ฟังก์ชันที่ใช้ได้: arima.sim(), cumsum(), ts(..., frequency = 4)
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 2.E</b> (ข้อ 7) ใช้ <code>auto.arima()</code> แบบมีฤดูกาลกับอัตราตั๋วเงินคลังรายไตรมาส AIC และ BIC เลือกตัวแบบใด จำเป็นต้องมีส่วนฤดูกาลหรือไม่
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 2.E" data-save="2.E" data-h="360"><textarea>
+Tb <- USMacroG[, "tbill"]
+</textarea></div></div>

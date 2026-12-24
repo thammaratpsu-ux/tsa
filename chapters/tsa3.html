@@ -1,0 +1,454 @@
+<h1>TSA 3: ตัวแบบ GARCH</h1>
+<p class="lede">ความแปรปรวนแบบมีเงื่อนไขที่เปลี่ยนตามเวลา ตัวแบบ ARCH, GARCH, APARCH การพยากรณ์ความผันผวน และ GARCH หลายตัวแปร</p>
+<p><button class="runall">▶ รันทุกเซลล์ในบทนี้</button></p>
+
+<div class="objectives"><b>จุดประสงค์การเรียนรู้</b>
+<ul>
+<li>อธิบายการเกาะกลุ่มของความผันผวน และเหตุผลที่ตัวแบบ ARMA ไม่เพียงพอ</li>
+<li>เขียนตัวแบบ ARCH(p), GARCH(p, q) และ ARMA+GARCH และหาคุณสมบัติพื้นฐานได้</li>
+<li>ปรับตัวแบบ AR+GARCH กับผลตอบแทนหุ้น และตรวจสอบด้วย standardized residual ได้</li>
+<li>เลือกการแจกแจงของ noise และทดสอบ leverage effect ด้วยตัวแบบ APARCH ได้</li>
+<li>สร้างช่วงพยากรณ์ที่ปรับตามความผันผวนได้</li>
+<li>เปรียบเทียบตัวแบบ EWMA, O-GARCH, DOC และ DCC สำหรับอนุกรมหลายตัวแปรได้</li>
+</ul></div>
+
+<div class="callout">คู่มือใช้แพ็กเกจ <code>rugarch</code> และไฟล์ <code>SDAFE2.R</code> ซึ่งใช้ใน webR ของสื่อนี้ไม่ได้ เซลล์ในบทนี้ใช้ฟังก์ชันทดแทน <code>garch_fit()</code> ซึ่งประมาณค่าด้วย maximum likelihood และฟังก์ชันหลายตัวแปรที่ใช้ชื่อเดียวกับคู่มือ ค่าประมาณจากข้อมูลชุดเดียวกันใกล้เคียงกับคู่มือ ส่วน standard error และค่าสถิติบางค่าต่างกันเล็กน้อย</div>
+
+<h2>3.1 บทนำ</h2>
+<p>ข้อมูลทางการเงินมักมีการเกาะกลุ่มของความผันผวน (volatility clustering) คือมีช่วงที่ผันผวนสูงและช่วงที่ผันผวนต่ำสลับกัน ความผันผวนที่เปลี่ยนตามเวลาพบได้บ่อยกว่าความผันผวนคงที่</p>
+<div class="rcell" data-title="Figure 3.1 ตัวอย่างอนุกรมที่ความผันผวนเปลี่ยนตามเวลา" data-h="560"><textarea>
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+show <- function(z, t, main) { plot(t, abs(z), type = "l", col = "grey50", xlab = "",
+     ylab = "absolute value", main = main)
+  lines(lowess(t, abs(z), f = 0.1), col = "red", lwd = 2) }
+show(SP500$r500, seq(1981, 1991.33, length = 2783), "(a) S&P 500 log return")
+show(bmw, bmw_date, "(b) BMW log return")
+show(as.numeric(diff(rf)), as.numeric(time(rf))[-1], "(c) change in risk-free rate")
+show(as.numeric(Mishkin[, 1]) - mean(Mishkin[, 1]), as.numeric(time(Mishkin)),
+     "(d) inflation rate - mean")
+</textarea></div>
+<p>ตัวแบบ ARMA อธิบายค่าคาดหมายแบบมีเงื่อนไขของกระบวนการเมื่อทราบอดีต แต่กำหนดให้ความแปรปรวนแบบมีเงื่อนไขคงที่ ถ้าผลตอบแทนในช่วงที่ผ่านมาผันผวนผิดปกติ เราคาดว่าผลตอบแทนวันพรุ่งนี้จะผันแปรมากกว่าปกติเช่นกัน ARMA อธิบายพฤติกรรมนี้ไม่ได้</p>
+<p><b>ARCH</b> ย่อมาจาก Auto-Regressive Conditional Heteroskedasticity ตัวแบบ ARCH กำหนดโครงสร้างของความแปรปรวนแบบมีเงื่อนไขในลักษณะเดียวกับที่ AR กำหนดค่าคาดหมายแบบมีเงื่อนไข <b>GARCH</b> (Generalized ARCH) เป็นรูปแบบทั่วไปซึ่งเทียบได้กับ ARMA</p>
+
+<h2>3.2 การประมาณค่าเฉลี่ยและความแปรปรวนแบบมีเงื่อนไข</h2>
+<p>ตัวแบบการถดถอยที่ความแปรปรวนแบบมีเงื่อนไขคงที่คือ \(Y_t=f(X_{1,t},\dots,X_{p,t})+\epsilon_t\) เมื่อต้องการให้ความแปรปรวนขึ้นกับตัวแปรทำนาย ให้ใช้</p>
+<div class="formula">$$Y_t=f(X_{1,t},\dots,X_{p,t})+\epsilon_t\,\sigma(X_{1,t},\dots,X_{p,t})$$</div>
+<p>โดย \(\epsilon_t\) มีค่าเฉลี่ยแบบมีเงื่อนไข 0 และความแปรปรวนแบบมีเงื่อนไข 1 ฟังก์ชัน \(\sigma(\cdot)\) เป็นส่วนเบี่ยงเบนมาตรฐานจึงต้องไม่ติดลบ ตัวแบบของความแปรปรวนแบบมีเงื่อนไขเรียกว่า variance function model และ GARCH เป็นตัวแบบสำคัญในกลุ่มนี้</p>
+
+<h2>3.3 กระบวนการ ARCH(1)</h2>
+<p>ให้ \(\epsilon_t\) เป็น Gaussian white noise ที่มีความแปรปรวน 1 กระบวนการ \(a_t\) เป็น ARCH(1) ถ้า</p>
+<div class="formula">$$a_t=\epsilon_t\sqrt{\omega+\alpha a_{t-1}^2},\qquad \omega>0,\ \alpha\ge0$$</div>
+<p>ความแปรปรวนแบบมีเงื่อนไขเมื่อทราบอดีตคือ</p>
+<div class="formula">$$\sigma_t^2=\operatorname{Var}(a_t\mid a_{t-1},\dots)=\omega+\alpha a_{t-1}^2,\qquad E(a_t\mid a_{t-1},\dots)=0$$</div>
+<p>สมการนี้เป็นหลักการทำงานของ GARCH ถ้า \(|a_{t-1}|\) มีค่ามากผิดปกติ \(\sigma_t\) จะมากกว่าปกติ และ \(a_t\) มีแนวโน้มมีขนาดมากด้วย ความผันผวนจึงส่งต่อไปยังเวลาถัดไป ความผันผวนที่ผิดปกติคงอยู่ระยะหนึ่ง แล้วความแปรปรวนแบบมีเงื่อนไขกลับสู่ความแปรปรวนแบบไม่มีเงื่อนไขเมื่อ \(\alpha&lt;1\)</p>
+<div class="formula">$$\gamma_a(0)=\omega+\alpha\gamma_a(0)\ \Rightarrow\ \gamma_a(0)=\frac{\omega}{1-\alpha}\quad(\alpha&lt;1)$$</div>
+<p>ถ้า \(\alpha=1\) ความแปรปรวนเป็นอนันต์ แต่กระบวนการยังนิ่ง เรียกว่า integrated GARCH (I-GARCH)</p>
+<h3>ACF ของ \(a_t\) และ \(a_t^2\)</h3>
+<div class="formula">$$\rho_a(h)=0\ (h\ne0),\qquad \rho_{a^2}(h)=\alpha^{|h|}$$</div>
+<p>กระบวนการนี้ไม่มีสหสัมพันธ์แต่ไม่เป็นอิสระ ค่าเฉลี่ยแบบมีเงื่อนไขที่คงที่ทำให้ไม่มีสหสัมพันธ์ ส่วนความแปรปรวนแบบมีเงื่อนไขที่ขึ้นกับอดีตทำให้เกิดความขึ้นต่อกัน ถ้านิยาม \(\eta_t=a_t^2-\sigma_t^2\) ซึ่งเป็น weak white noise จะได้</p>
+<div class="formula">$$a_t^2=\omega+\alpha a_{t-1}^2+\eta_t$$</div>
+<p>ดังนั้น \(a_t^2\) เป็น AR(1)</p>
+<div class="callout warn">คู่มือระบุเงื่อนไข \(\alpha&lt;1\) สำหรับ ACF ของ \(a_t^2\) แต่ ACF มีนิยามเมื่อ \(a_t^2\) มีความแปรปรวนจำกัด สำหรับ Gaussian noise เงื่อนไขนี้คือ \(3\alpha^2&lt;1\) หรือ \(\alpha&lt;0.577\)</div>
+
+<h2>3.4 ตัวแบบ AR(1)+ARCH(1)</h2>
+<p>AR(1) มีค่าเฉลี่ยแบบมีเงื่อนไขไม่คงที่แต่ความแปรปรวนแบบมีเงื่อนไขคงที่ ARCH(1) เป็นกรณีตรงข้าม ถ้าทั้งสองส่วนขึ้นกับอดีต ให้ใช้ ARCH(1) เป็น noise ของ AR(1)</p>
+<div class="formula">$$y_t-\mu=\phi(y_{t-1}-\mu)+a_t,\qquad a_t=\epsilon_t\sqrt{\omega+\alpha a_{t-1}^2}$$</div>
+<p>เพราะ \(a_t\) ไม่มีสหสัมพันธ์ จึงได้ \(\rho_y(h)=\phi^{|h|}\) เหมือน AR(1) ปกติ และ \(\rho_{a^2}(h)=\alpha^{|h|}\) เงื่อนไขความนิ่งที่มีความแปรปรวนจำกัดคือ \(|\phi|&lt;1\) และ \(\alpha&lt;1\)</p>
+<div class="rcell" data-title="Example 3.1 จำลอง ARCH(1) และ AR(1)+ARCH(1)" data-w="860" data-h="520" data-params='[{"name":"alpha","label":"α","min":0,"max":0.95,"step":0.05,"value":0.55},{"name":"phi","label":"φ","min":-0.9,"max":0.9,"step":0.1,"value":0.8}]'><textarea>
+alpha <- {{alpha}}; phi <- {{phi}}; omega <- 1; mu <- 0.1
+set.seed(4631)
+s <- garch_sim(1000, omega, alpha); a <- s$a
+y <- mu + as.numeric(filter(a, phi, "recursive"))
+cat("ส่วนเบี่ยงเบนมาตรฐานแบบไม่มีเงื่อนไขของ a =", round(sqrt(omega/(1 - alpha)), 3), "\n")
+par(mfrow = c(2, 4), mar = c(4, 4, 3, 1)); k <- 1:200
+plot(s$eps[k], type = "l", main = "white noise", ylab = expression(epsilon), xlab = "t")
+plot(s$sigma[k], type = "l", main = "conditional std dev", ylab = expression(sigma[t]),
+     xlab = "t")
+plot(a[k], type = "l", main = "ARCH", ylab = "a", xlab = "t")
+plot(y[k], type = "l", main = "AR+ARCH", ylab = "y", xlab = "t")
+acf(a, 20, main = "ARCH"); acf(a^2, 20, main = "ARCH squared")
+lines(0:20, alpha^(0:20), col = "red")
+acf(y, 20, main = "AR+ARCH"); acf(y^2, 20, main = "AR+ARCH squared")
+</textarea></div>
+<p>อนุกรม ARCH ไม่มีสหสัมพันธ์ แต่ค่ากำลังสองมีสหสัมพันธ์ในตัว ส่วน AR+ARCH มีสหสัมพันธ์ทั้งในอนุกรมและในค่ากำลังสอง เส้นสีแดงคือค่าทฤษฎี \(\alpha^h\)</p>
+
+<h2>3.5 ตัวแบบ ARCH(p)</h2>
+<div class="formula">$$a_t=\sigma_t\epsilon_t,\qquad \sigma_t=\sqrt{\omega+\sum_{i=1}^{p}\alpha_ia_{t-i}^2}$$</div>
+<p>ARCH(p) ไม่มีสหสัมพันธ์ มีค่าเฉลี่ยคงที่และความแปรปรวนแบบไม่มีเงื่อนไขคงที่ แต่ความแปรปรวนแบบมีเงื่อนไขไม่คงที่ ACF ของ \(a_t^2\) มีโครงสร้างเดียวกับ AR(p)</p>
+
+<h2>3.6 ตัวแบบ ARIMA(p<sub>M</sub>, d, q<sub>M</sub>)+GARCH(p<sub>V</sub>, q<sub>V</sub>)</h2>
+<p>ข้อจำกัดของ ARCH(p) คือความผันผวนสูงเกิดเป็นช่วงสั้น GARCH(p, q) ให้ความผันผวนที่คงอยู่นานกว่าโดยป้อนค่า \(\sigma_t^2\) ในอดีตกลับเข้ามา</p>
+<div class="formula">$$a_t=\sigma_t\epsilon_t,\qquad \sigma_t^2=\omega+\sum_{i=1}^{p}\alpha_ia_{t-i}^2+\sum_{j=1}^{q}\beta_j\sigma_{t-j}^2$$</div>
+<p>ตัวแบบทั่วไปให้ \(a_t\) เป็น noise ของ ARIMA ตัวห้อย M หมายถึงส่วนค่าเฉลี่ยแบบมีเงื่อนไข (mean) และ V หมายถึงส่วนความแปรปรวนแบบมีเงื่อนไข (variance)</p>
+<div class="rcell" data-title="สำรวจ GARCH(1,1)" data-w="860" data-h="520" data-params='[{"name":"alpha","label":"α","min":0,"max":0.5,"step":0.01,"value":0.08},{"name":"beta","label":"β","min":0,"max":0.95,"step":0.01,"value":0.9}]'><textarea>
+alpha <- {{alpha}}; beta <- {{beta}}; omega <- 1
+set.seed(1234)
+s <- garch_sim(500, omega, alpha, beta, burn = if (alpha + beta < 1) 2000 else 0)
+cat("alpha + beta =", alpha + beta, "\n")
+if (alpha + beta < 1) { cat("ความแปรปรวนแบบไม่มีเงื่อนไข =", round(omega/(1 - alpha - beta), 2), "\n")
+} else cat("ไม่มีความแปรปรวนจำกัด\n")
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+plot(s$sigma, type = "l", main = "conditional std dev", ylab = expression(sigma[t]),
+     xlab = "t")
+plot(s$a, type = "l", main = "GARCH", ylab = "a", xlab = "t")
+acf(s$a, 25, main = "GARCH"); acf(s$a^2, 25, main = "GARCH squared")
+</textarea></div>
+<p>ค่า \(\beta=0.9\) ทำให้ \(\sigma_t\) สัมพันธ์สูงกับ \(\sigma_{t-1}\) ความผันผวนจึงเปลี่ยนช้าและคงอยู่นานกว่าใน ARCH(1)</p>
+
+<h3>Residual ของตัวแบบ</h3>
+<ul>
+<li><b>Ordinary residual</b> \(\hat a_t\) คือผลต่างระหว่าง \(Y_t\) กับค่าคาดหมายแบบมีเงื่อนไข ใช้ในการพยากรณ์</li>
+<li><b>Standardized residual</b> \(\hat\epsilon_t=\hat a_t/\hat\sigma_t\) ใช้ในการตรวจสอบตัวแบบ ถ้าตัวแบบเหมาะสม ทั้ง \(\hat\epsilon_t\) และ \(\hat\epsilon_t^2\) ไม่ควรมีสหสัมพันธ์ในตัว และตรวจการแจกแจงของ \(\epsilon_t\) ด้วย quantile plot</li>
+</ul>
+
+<h2>3.7 กระบวนการ GARCH มีหางหนา</h2>
+<p>ผลตอบแทนหุ้นมีหางหนา สาเหตุหนึ่งคือความแปรปรวนแบบมีเงื่อนไขไม่คงที่ ค่าผิดปกติเกิดในช่วงที่ความแปรปรวนสูง GARCH จึงมีหางหนาแม้ \(\epsilon_t\) แจกแจงปกติ แต่อนุกรมทางการเงินจำนวนมากมีหางหนากว่าที่ GARCH ที่มี Gaussian noise ให้ได้ ในกรณีนั้นให้ใช้ \(\epsilon_t\) ที่มีการแจกแจงหางหนา เช่น \(t\)</p>
+<div class="rcell" data-title="Kurtosis ของ GARCH(1,1) ที่มี Gaussian noise" data-h="340" data-params='[{"name":"alpha","label":"α","min":0,"max":0.3,"step":0.02,"value":0.2}]'><textarea>
+alpha <- {{alpha}}; beta <- 0.65
+set.seed(9); a <- garch_sim(20000, 1, alpha, beta)$a
+kurt <- function(z) mean((z - mean(z))^4)/mean((z - mean(z))^2)^2
+den <- 1 - (alpha + beta)^2 - 2*alpha^2        # ต้องเป็นบวก kurtosis จึงมีค่าจำกัด
+c(sample = kurt(a), theory = if (den > 0) 3*(1 - (alpha + beta)^2)/den else Inf, normal = 3)
+qqnorm(a, pch = 20, cex = 0.5, main = paste("alpha =", alpha, ", beta =", beta))
+qqline(a, col = "red")
+</textarea></div>
+
+<h2>3.8 การปรับตัวแบบ ARMA+GARCH</h2>
+<h3>ตัวอย่าง: AR(1)+GARCH(1,1) ของ log return รายวันของ BMW</h3>
+<p>เริ่มจาก Gaussian noise <code>arma = c(1, 0)</code> กำหนดส่วนค่าเฉลี่ย และ <code>garch = c(1, 1)</code> กำหนดส่วนความแปรปรวน</p>
+<div class="rcell" data-title="Example 3.2 Gaussian noise" data-h="620"><textarea>
+bmw.garch.norm <- garch_fit(bmw, arma = c(1, 0), garch = c(1, 1), dist = "norm")
+bmw.garch.norm
+garch_check(bmw.garch.norm)       # p-value ของ Ljung-Box สำหรับ z และ z^2
+z <- residuals(bmw.garch.norm, standardize = TRUE)
+par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
+plot(bmw_date, bmw, type = "l", col = "grey60", main = "returns with 2 conditional SD",
+     xlab = "", ylab = "")
+lines(bmw_date, 2*sigma(bmw.garch.norm), col = "red")
+lines(bmw_date, -2*sigma(bmw.garch.norm), col = "red")
+plot(bmw_date, abs(bmw), type = "l", col = "grey60", main = "|returns| and conditional SD",
+     xlab = "", ylab = ""); lines(bmw_date, sigma(bmw.garch.norm), col = "red")
+acf(z, main = "standardized residuals"); acf(z^2, main = "squared standardized residuals")
+hist(z, breaks = 80, freq = FALSE, xlim = c(-6, 6), main = "density")
+curve(dnorm(x), add = TRUE, col = "red")
+qqnorm(z, pch = 20, cex = 0.5); qqline(z, col = "red")
+</textarea></div>
+<p>\(\hat\phi=0.098\) มีนัยสำคัญ แสดงสหสัมพันธ์ในตัวเชิงบวกขนาดเล็ก \(\hat\beta_1=0.86\) แสดงว่าการเกาะกลุ่มของความผันผวนคงอยู่นาน Standardized residual และค่ากำลังสองไม่มีสหสัมพันธ์ที่มีนัยสำคัญ ส่วนค่าเฉลี่ยและความแปรปรวนจึงเพียงพอ แต่ quantile plot แสดงว่า noise ไม่แจกแจงปกติ</p>
+<div class="callout">แพ็กเกจ <code>rugarch</code> รายงาน AIC และ BIC ที่หารด้วย \(n\) แล้ว ต้องคูณด้วย \(n=6146\) จึงได้ค่าตามนิยามปกติ เซลล์นี้แสดงทั้งสองแบบ</div>
+<div class="rcell" data-title="การแจกแจง t ของ standardized residual" data-h="380"><textarea>
+nll <- function(p) -sum(dt((z - p[1])/exp(p[2]), exp(p[3]), log = TRUE) - p[2])
+o <- optim(c(0, 0, 1.5), nll)$par
+c(m = o[1], s = exp(o[2]), df = exp(o[3]))
+qqplot(z, qt(ppoints(length(z)), 4), xlab = "Standardized residual quantiles",
+     ylab = "t-quantiles", main = "t-plot, df = 4", pch = 20)
+q <- quantile(z, c(.25, .75)); abline(lm(qt(c(.25, .75), 4) ~ q), col = "red")
+</textarea></div>
+<p>MLE ของ degrees of freedom คือ 4.1 และ t-plot เกือบเป็นเส้นตรง ยกเว้นค่าผิดปกติสี่ค่าในหางซ้าย จึงปรับตัวแบบใหม่โดยใช้ noise แจกแจง \(t\)</p>
+<div class="rcell" data-title="Example 3.2 (ต่อ) noise แจกแจง t" data-h="200"><textarea>
+bmw.garch.t <- garch_fit(bmw, arma = c(1, 0), garch = c(1, 1), dist = "std")
+bmw.garch.t
+garch_check(bmw.garch.t)
+rbind(AIC = c(norm = AIC(bmw.garch.norm), t = AIC(bmw.garch.t)),
+     BIC = c(BIC(bmw.garch.norm), BIC(bmw.garch.t)))
+</textarea></div>
+<p>AIC และ BIC ลดลงมาก (ประมาณ 800 และ 790) ตัวแบบที่ใช้ \(t\) จึงดีกว่า p-value ของ Ljung–Box สำหรับ residual มีค่าน้อย เพราะขนาดตัวอย่าง 6,146 ตรวจพบสหสัมพันธ์ขนาดเล็กที่ไม่มีความสำคัญในทางปฏิบัติ</p>
+
+<h2>3.9 ตัวแบบ GARCH ในรูป ARMA</h2>
+<p>ถ้า \(a_t\) เป็น GARCH แล้ว \(a_t^2\) เป็น ARMA ที่มี weak white noise สำหรับ GARCH(1,1) ให้ \(\eta_t=a_t^2-\sigma_t^2\) และ \(\upsilon=\omega/\{1-(\alpha+\beta)\}\) เมื่อ \(\alpha+\beta&lt;1\) จะได้</p>
+<div class="formula">$$a_t^2-\upsilon=(\alpha+\beta)(a_{t-1}^2-\upsilon)-\beta\eta_{t-1}+\eta_t$$</div>
+<p>ดังนั้น \(a_t^2\) เป็น ARMA(1,1) ที่มี \(\mu=\upsilon\), \(\phi=\alpha+\beta\) และ \(\theta=-\beta\) กรณีทั่วไป \(a_t^2\) เป็น ARMA\((\max(p,q),q)\) โดย \(\phi_i=\alpha_i+\beta_i\) และ \(\theta_j=-\beta_j\) เงื่อนไขจำเป็นของความนิ่งที่มีความแปรปรวนจำกัดคือ</p>
+<div class="formula">$$\sum_{i=1}^{\max(p,q)}(\alpha_i+\beta_i)&lt;1$$</div>
+<div class="callout warn">สมการ (14.12) ในคู่มือพิมพ์พจน์นี้เป็น \(+\beta\eta_{t-1}\) เครื่องหมายที่ถูกต้องคือลบ ซึ่งสอดคล้องกับสมการ (14.11) และกับข้อความในคู่มือที่ระบุว่า \(\theta=-\beta\)</div>
+
+<h2>3.10 กระบวนการ GARCH(1,1)</h2>
+<p>จากสูตร ACF ของ ARMA(1,1) ได้</p>
+<div class="formula">$$\rho_{a^2}(1)=\frac{\alpha(1-\alpha\beta-\beta^2)}{1-2\alpha\beta-\beta^2},\qquad \rho_{a^2}(h)=(\alpha+\beta)^{h-1}\rho_{a^2}(1)\ \ (h\ge2)$$</div>
+<p>มี \((\alpha,\beta)\) จำนวนอนันต์ที่ให้ \(\rho_{a^2}(1)\) เท่ากัน ค่า \(\alpha+\beta\) ที่มากขึ้นทำให้ ACF ลดลงช้าลง ตัวแบบจึงกำหนดสหสัมพันธ์ที่ lag 1 และอัตราการลดลงแยกกันได้ ซึ่งเป็นเหตุผลหลักที่ GARCH(1,1) เหมาะกับอนุกรมทางการเงินจำนวนมาก</p>
+<div class="rcell" data-title="Figure 3.6 ACF ของ a² สามกระบวนการ และกระบวนการที่กำหนดเอง" data-h="400" data-params='[{"name":"alpha","label":"α","min":0.01,"max":0.5,"step":0.01,"value":0.1},{"name":"beta","label":"β","min":0,"max":0.95,"step":0.01,"value":0.86}]'><textarea>
+r2 <- function(a, b, h = 0:10) { r1 <- a*(1 - a*b - b^2)/(1 - 2*a*b - b^2)
+  ifelse(h == 0, 1, r1*(a + b)^(h - 1)) }
+P <- rbind(c(0.10, 0.894), c(0.30, 0.604), c(0.50, 0))
+matplot(0:10, apply(P, 1, function(p) r2(p[1], p[2])), type = "b", pch = 1:3, lty = 1:3,
+     col = 1, ylim = c(0, 1), xlab = "h", ylab = "ACF of a^2")
+a <- {{alpha}}; b <- {{beta}}
+if (1 - (a + b)^2 - 2*a^2 > 0) { lines(0:10, r2(a, b), type = "b", col = "red", pch = 19,
+     lwd = 2); cat("rho(1) =", round(r2(a, b, 1), 3), "\n")
+} else cat("a^2 มีความแปรปรวนไม่จำกัด จึงไม่มี ACF\n")
+legend("topright", c("0.10, 0.894", "0.30, 0.604", "0.50, 0.000", paste0(a, ", ", b)),
+     pch = c(1:3, 19), lty = c(1:3, 1), col = c(1, 1, 1, 2), title = "alpha, beta")
+</textarea></div>
+<div class="rcell" data-title="Figure 3.7 ACF ของ residual กำลังสองจาก AR(1) ของ BMW" data-h="340"><textarea>
+r <- residuals(arima(bmw, order = c(1, 0, 0)))
+acf(r^2, main = "Squared AR(1) residuals, BMW")
+cf <- coef(bmw.garch.norm)
+lines(1:35, r2(cf["alpha1"], cf["beta1"], 1:35), col = "red", lwd = 2)
+</textarea></div>
+<p>สำหรับ BMW \(\hat\alpha=0.10\) และ \(\hat\beta=0.86\) ให้ \(\hat\rho_{a^2}(1)\approx0.20\) ใกล้เคียงกับ ACF ของตัวอย่าง ซึ่งลดลงช้าหลัง lag 1</p>
+
+<h2>3.11 ตัวแบบ APARCH</h2>
+<p>ในบางอนุกรม ผลตอบแทนติดลบขนาดใหญ่เพิ่มความผันผวนมากกว่าผลตอบแทนบวกที่มีขนาดเท่ากัน เรียกว่า <b>leverage effect</b> GARCH มาตรฐานใช้ \(a_{t-i}^2\) ซึ่งสมมาตร จึงแสดงผลนี้ไม่ได้ ตัวแบบ APARCH (asymmetric power ARCH) คือ</p>
+<div class="formula">$$\sigma_t^\delta=\omega+\sum_{i=1}^{p}\alpha_i(|a_{t-i}|-\gamma_ia_{t-i})^\delta+\sum_{j=1}^{q}\beta_j\sigma_{t-j}^\delta,\qquad \delta>0,\ -1&lt;\gamma_i&lt;1$$</div>
+<p>กรณี \(\delta=2\) และ \(\gamma_1=\cdots=\gamma_p=0\) คือ GARCH มาตรฐาน ให้ \(g_\gamma(x)=|x|-\gamma x\) ถ้า \(\gamma>0\) จะได้ \(g_\gamma(-x)>g_\gamma(x)\) เมื่อ \(x>0\) จึงมี leverage effect ถ้า \(\gamma&lt;0\) ผลอยู่ในทิศทางตรงข้าม</p>
+<div class="rcell" data-title="Figure 3.8 ฟังก์ชัน g_γ(x)" data-h="340" data-params='[{"name":"g","label":"γ","min":-0.9,"max":0.9,"step":0.02,"value":0.12}]'><textarea>
+g <- {{g}}
+curve(abs(x) - g*x, -3, 3, n = 601, lwd = 2, ylim = c(0, 6), xlab = "x",
+     ylab = expression(g[gamma](x)), main = paste("gamma =", g))
+curve(abs(x), add = TRUE, lty = 2); legend("top", c("g(x)", "|x|"), lty = 1:2, lwd = 2:1)
+</textarea></div>
+<div class="rcell" data-title="Example 3.3 AR(1)+APARCH(1,1) ของ BMW" data-h="200"><textarea>
+bmw.aparch.t <- garch_fit(bmw, arma = c(1, 0), garch = c(1, 1), dist = "std",
+     model = "apARCH")
+bmw.aparch.t
+rbind(AIC = c(GARCH = AIC(bmw.garch.t), APARCH = AIC(bmw.aparch.t)),
+     BIC = c(BIC(bmw.garch.t), BIC(bmw.aparch.t)))
+</textarea></div>
+<p>\(\hat\delta\approx1.47\) (SE 0.14) เป็นหลักฐานว่า \(\delta\ne2\) และ \(\hat\gamma_1=0.12\) (SE 0.045) แสดง leverage effect ที่มีนัยสำคัญทางสถิติแต่มีขนาดเล็ก AIC ต่ำกว่า GARCH ประมาณ 15 ส่วน BIC ต่างกันน้อยกว่า 2 ผลจึงสนับสนุน APARCH แต่ความแตกต่างในทางปฏิบัติมีน้อย</p>
+
+<h2>3.12 การถดถอยเชิงเส้นที่ error เป็น ARMA+GARCH</h2>
+<p>ตัวแบบการถดถอยที่ noise เป็น ARMA (TSA 2 หัวข้อ 2.3) แก้ปัญหาสหสัมพันธ์ของ error แต่ไม่รองรับการเกาะกลุ่มของความผันผวน จึงให้ \(a_t\) เป็น GARCH</p>
+<div class="formula">$$Y_t=\beta_0+\beta_1X_{t,1}+\cdots+\beta_pX_{t,p}+e_t,\quad (1-\phi_1B-\cdots)(e_t-\mu)=(1+\theta_1B+\cdots)a_t,\quad a_t=\sigma_t\epsilon_t$$</div>
+<p>ซอฟต์แวร์บางตัวประมาณค่าทั้งหมดในขั้นเดียวได้ ถ้าไม่มีให้ใช้สามขั้นตอน</p>
+<ol>
+<li>ประมาณสัมประสิทธิ์การถดถอยด้วย ordinary least squares</li>
+<li>ปรับตัวแบบ ARMA+GARCH กับ residual จากขั้นที่ 1</li>
+<li>ประมาณสัมประสิทธิ์ใหม่ด้วย weighted least squares โดยใช้น้ำหนักเป็นส่วนกลับของความแปรปรวนแบบมีเงื่อนไขจากขั้นที่ 2</li>
+</ol>
+<div class="rcell" data-title="Example 3.4 ข้อมูล Nelson–Plosser" data-h="480"><textarea>
+dn <- with(new_np, data.frame(dsp = diff(log(sp)), dip = diff(log(ip)), dbnd = diff(bnd)))
+# ขั้นที่ 1
+fit.lm1 <- lm(dsp ~ dip + dbnd, data = dn); round(summary(fit.lm1)$coef, 4)
+res.lm1 <- resid(fit.lm1); auto.arima(res.lm1, ic = "bic")$label
+# ขั้นที่ 2
+fit.arch <- garch_fit(res.lm1, arma = c(0, 1), garch = c(1, 0)); fit.arch
+fit.lm3 <- lm(dsp ~ dip + dbnd, data = dn, weights = 1/sigma(fit.arch)^2)
+# ขั้นที่ 3
+round(summary(fit.lm3)$coef, 4)
+z4 <- residuals(fit.arch, standardize = TRUE)
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+acf(rstudent(fit.lm1), main = "(a) regression residuals")
+acf(rstudent(fit.lm1)^2, main = "(b) squared")
+acf(z4, main = "(c) MA/ARCH std. residuals"); acf(z4^2, main = "(d) squared")
+</textarea></div>
+<p>Residual และ residual กำลังสองจากการถดถอยมีสหสัมพันธ์ในตัวบางส่วน BIC เลือก MA(1) สำหรับ residual หลังปรับ MA(1)+ARCH(1) แล้ว standardized residual ไม่มีสหสัมพันธ์ที่ lag สั้น สัมประสิทธิ์จากขั้นที่ 3 (0.545 และ −0.115) ใกล้เคียงกับค่าจาก least squares ปกติ (0.697 และ −0.132) เมื่อเทียบกับ standard error (คู่มือรายงาน 0.555 และ −0.122) ประโยชน์หลักของ GARCH ในกรณีนี้คือช่วงพยากรณ์ที่แม่นยำขึ้น</p>
+
+<h2>3.13 การพยากรณ์ ARMA+GARCH</h2>
+<p>ค่าพยากรณ์ของค่าเฉลี่ยเหมือนกับตัวแบบ ARMA เพราะ GARCH เป็น weak white noise ส่วนที่ต่างคือช่วงพยากรณ์ ซึ่งกว้างขึ้นเมื่อความผันผวนสูงและแคบลงเมื่อความผันผวนต่ำ</p>
+<p>สำหรับ GARCH(1,1) ที่มีค่าเฉลี่ย \(\mu\) ขอบเขตพยากรณ์ ณ เวลาเริ่มต้น \(n\) คือ \(\mu\pm z_{\alpha/2}\,\sigma_{n+h|n}\) โดย</p>
+<div class="formula">$$\sigma^2_{n+1|n}=\omega+\alpha a_n^2+\beta\sigma_n^2,\qquad \sigma^2_{n+h|n}=\omega+(\alpha+\beta)\,\sigma^2_{n+h-1|n}\ \ (h\ge2)$$</div>
+<p>เมื่อ \(h\to\infty\) \(\sigma_{n+h|n}\) ลู่เข้าสู่ส่วนเบี่ยงเบนมาตรฐานแบบไม่มีเงื่อนไข \(\sigma\)</p>
+<div class="rcell" data-title="Example 3.5 พยากรณ์ผลตอบแทน BMW จากสองจุดเริ่มต้น" data-h="420"><textarea>
+o1 <- max(which(bmw_date <= as.Date("1987-11-15")))
+o2 <- max(which(bmw_date <= as.Date("1988-09-18")))
+plot(bmw_date, bmw, type = "l", col = "grey60", xlim = as.Date(c("1986-01-01", "1992-01-01")),
+     ylim = c(-0.13, 0.13), xlab = "", ylab = "log return", main = "Forecasting BMW returns")
+for (i in 1:2) { o <- c(o1, o2)[i]
+  f <- garch_fit(bmw[1:o], garch = c(1, 1)); p <- garch_forecast(f, h = 800)
+  d <- bmw_date[o + 1:800]
+  lines(d, p$mean + 1.96*p$sigma, col = c("red", "blue")[i], lwd = 2, lty = i)
+  lines(d, p$mean - 1.96*p$sigma, col = c("red", "blue")[i], lwd = 2, lty = i)
+  cat(format(bmw_date[o]), " sigma(h=1) =", round(p$sigma[1], 4), "  sigma(h=800) =",
+       round(p$sigma[800], 4), "\n") }
+legend("topright", c("origin 1987-11-15", "origin 1988-09-18"), col = c("red", "blue"),
+     lty = 1:2, lwd = 2)
+</textarea></div>
+<p>จุดเริ่มต้นแรกอยู่หลังเหตุการณ์ Black Monday ไม่นาน ขอบเขตพยากรณ์กว้างในช่วงแรกแล้วแคบลง จุดเริ่มต้นที่สองอยู่ในช่วงที่ตลาดผันผวนน้อยกว่าปกติ ขอบเขตจึงแคบแล้วกว้างขึ้น ขอบเขตทั้งสองไม่ลู่เข้าสู่ค่าเดียวกันพอดี เพราะค่าประมาณของ \(\sigma\) ต่างกันระหว่างสองจุดเริ่มต้น</p>
+<div class="rcell" data-title="การลู่เข้าของ σ(n+h|n)" data-h="340" data-params='[{"name":"s0","label":"σ(n+1|n) / σ","min":0.3,"max":3,"step":0.1,"value":2},{"name":"per","label":"α+β","min":0.5,"max":0.99,"step":0.01,"value":0.96}]'><textarea>
+s0 <- {{s0}}; per <- {{per}}; h <- 1:100
+s <- sqrt(1 + per^(h - 1)*(s0^2 - 1))            # หน่วยเป็นเท่าของ sigma
+plot(h, s, type = "l", lwd = 2, ylim = c(0, 3), xlab = "h", ylab = "sigma(n+h|n) / sigma")
+abline(h = 1, lty = 2)
+cat("ครึ่งชีวิตของความผันผวน (half-life) =", round(log(0.5)/log(per), 1), "ช่วงเวลา\n")
+</textarea></div>
+
+<h2>3.14 กระบวนการ GARCH หลายตัวแปร</h2>
+<p>ผลตอบแทนของสินทรัพย์และความผันผวนมักเคลื่อนไหวร่วมกัน ตัวแบบของเมทริกซ์ความแปรปรวนร่วมแบบมีเงื่อนไข หรือ <b>volatility matrix</b> ใช้ในการกำหนดราคาสินทรัพย์ การป้องกันความเสี่ยง การเลือกพอร์ต และการจัดการความเสี่ยง ปัญหาหลักมีสองข้อ</p>
+<ul>
+<li><b>Curse of dimensionality:</b> กระบวนการ \(d\) มิติมีความแปรปรวนและความแปรปรวนร่วม \(d(d+1)/2\) ค่า เช่น 45 ค่าเมื่อ \(d=9\) ทุกค่าเปลี่ยนตามเวลาได้และสังเกตไม่ได้โดยตรง</li>
+<li><b>Positive definiteness:</b> volatility matrix ต้องเป็น positive definite ทุกเวลา เพื่อให้มีเมทริกซ์ผกผันและให้ความแปรปรวนของพอร์ตเป็นบวก</li>
+</ul>
+
+<h3>Multivariate conditional heteroskedasticity</h3>
+<p>ตัวอย่างใช้ผลตอบแทนรายวัน (ร้อยละ) ของหุ้น IBM และดัชนี CRSP แบบถ่วงน้ำหนักตามมูลค่า ค.ศ. 1989–1998</p>
+<div class="rcell" data-title="Figure 3.11–3.12 ผลตอบแทน ACF และ CCF" data-h="620"><textarea>
+Y <- as.matrix(CRSPday)*100; ibm <- Y[, "ibm"]; crsp <- Y[, "crsp"]
+tt <- 1989 + (seq_len(nrow(Y)) - 1)/253
+layout(rbind(c(1, 1), c(2, 2), c(3, 4), c(5, 5))); par(mar = c(4, 4, 3, 1))
+plot(tt, ibm, type = "l", xlab = "year", ylab = "return (%)", main = "IBM")
+plot(tt, crsp, type = "l", xlab = "year", ylab = "return (%)", main = "CRSP")
+acf(ibm, ylim = c(-0.1, 0.1), main = "IBM"); acf(crsp, ylim = c(-0.1, 0.1), main = "CRSP")
+ccf(ibm, crsp, lag.max = 20, ylab = "CCF", main = "IBM & CRSP")
+cor(ibm, crsp); mLjungBox(Y, 5)
+</textarea></div>
+<p>ทั้งสองอนุกรมมีการเกาะกลุ่มของความผันผวน สหสัมพันธ์ ณ เวลาเดียวกันคือ 0.49 การทดสอบ Ljung–Box หลายตัวแปรปฏิเสธสมมติฐานว่าไม่มีสหสัมพันธ์ (\(Q=50.15\)) จึงปรับ VAR(1) เพื่อขจัดสหสัมพันธ์ แล้วศึกษาความแปรปรวนร่วมแบบมีเงื่อนไขของ residual \(\hat{\boldsymbol a}_t\)</p>
+<div class="rcell" data-title="Figure 3.13 Residual ของ VAR(1)" data-h="560"><textarea>
+fit.AR1 <- ar(Y, aic = FALSE, order.max = 1)
+A <- fit.AR1$resid[-1, ]
+mLjungBox(A, 5)
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+acf(A[, 1]^2, main = "(a) IBM squared"); acf(A[, 2]^2, main = "(b) CRSP squared")
+ccf(A[, 1]^2, A[, 2]^2, lag.max = 20, main = "(c) CCF of squares", ylab = "CCF")
+acf(A[, 1]*A[, 2], main = "(d) product")
+</textarea></div>
+<p>Residual ไม่มีสหสัมพันธ์ (p-value 0.704) แต่ไม่เป็นอิสระ ค่ากำลังสองและผลคูณของ residual มีสหสัมพันธ์ในตัว แสดงว่าทั้งความแปรปรวนและความแปรปรวนร่วมแบบมีเงื่อนไขเปลี่ยนตามเวลา</p>
+
+<h3>กรอบทั่วไป</h3>
+<div class="formula">$$\boldsymbol Y_t=\boldsymbol\mu_t+\boldsymbol a_t,\qquad \boldsymbol\mu_t=E(\boldsymbol Y_t\mid\mathcal F_{t-1}),\qquad \boldsymbol\Sigma_t=\operatorname{Cov}(\boldsymbol a_t\mid\mathcal F_{t-1})$$</div>
+<div class="formula">$$\boldsymbol a_t=\boldsymbol\Sigma_t^{1/2}\boldsymbol\epsilon_t,\qquad \boldsymbol\epsilon_t\overset{iid}{\sim}F(\boldsymbol0,\boldsymbol I_d)$$</div>
+<p>\(\mathcal F_t\) คือเซตสารสนเทศ ณ เวลา \(t\) และ \(\boldsymbol\Sigma_t^{1/2}\) คือรากที่สองแบบสมมาตรของ \(\boldsymbol\Sigma_t\) ในหัวข้อนี้ \(\boldsymbol\mu_t\) เป็น VAR(p) ที่นิ่ง ตัวแบบต่อไปนี้ต่างกันที่การกำหนดพลวัตของ \(\boldsymbol\Sigma_t\)</p>
+
+<h3>EWMA (exponentially weighted moving average)</h3>
+<div class="formula">$$\boldsymbol\Sigma_t=(1-\lambda)\boldsymbol a_{t-1}\boldsymbol a_{t-1}'+\lambda\boldsymbol\Sigma_{t-1},\qquad 0&lt;\lambda&lt;1$$</div>
+<p>มีพารามิเตอร์เดียว ประมาณง่ายในทุกมิติ และเป็น positive definite เสมอถ้าค่าเริ่มต้นเป็น positive definite ข้อจำกัดคือทุกองค์ประกอบมีค่าความคงอยู่ \(\lambda\) เท่ากัน</p>
+<div class="rcell" data-title="Figure 3.14 EWMA" data-h="560" data-params='[{"name":"lam","label":"λ","min":0.8,"max":0.995,"step":0.005,"value":0.985}]'><textarea>
+source("SDAFE2.R")
+EWMA.param <- est.ewma(lambda.0 = 0.95, innov = A); lam <- {{lam}}
+cat("lambda (MLE) =", round(EWMA.param$lambda.hat, 4), "  lambda ที่ใช้ในรูป =", lam, "\n")
+EWMA.Sigma <- sigma.ewma(lambda = lam, innov = A)
+roll <- mvwindow.cor(A[, 1], A[, 2], win = 126)$correlation     # สหสัมพันธ์ย้อนหลังหกเดือน
+plot4 <- function(S) { t1 <- tt[-1]; par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+  plot(t1, sqrt(S[1, 1, ]), type = "l", xlab = "year", ylab = "", main = "(a) sigma_1,t")
+  plot(t1, S[1, 2, ], type = "l", xlab = "year", ylab = "", main = "(b) sigma_12,t")
+  plot(t1, S[1, 2, ]/sqrt(S[1, 1, ]*S[2, 2, ]), type = "l", ylim = c(0, 0.9), xlab = "year",
+       ylab = "", main = "(c) rho_12,t"); lines(t1, roll, col = "red", lty = 2, lwd = 2)
+  plot(t1, sqrt(S[2, 2, ]), type = "l", xlab = "year", ylab = "", main = "(d) sigma_2,t") }
+plot4(EWMA.Sigma)
+</textarea></div>
+<p>ค่าประมาณคือ \(\hat\lambda\approx0.985\) เส้นสีแดงในรูป (c) คือสหสัมพันธ์ตัวอย่างย้อนหลังหกเดือน ใช้เปรียบเทียบกับสหสัมพันธ์แบบมีเงื่อนไขจากตัวแบบ</p>
+
+<h3>Orthogonal GARCH (O-GARCH)</h3>
+<p>แปลง \(\boldsymbol a_t\) เป็นองค์ประกอบ \(\boldsymbol z_t=\boldsymbol U\boldsymbol a_t\) ที่ไม่มีสหสัมพันธ์แบบไม่มีเงื่อนไขด้วยการวิเคราะห์องค์ประกอบหลัก (PCA) โดย \(\operatorname{Cov}(\boldsymbol z_t)=\boldsymbol I_d\) แล้วปรับ GARCH(1,1) ตัวแปรเดียวกับแต่ละองค์ประกอบ</p>
+<div class="formula">$$v_{it}^2=\omega_i+\alpha_iz_{i,t-1}^2+\beta_iv_{i,t-1}^2,\qquad \boldsymbol V_t=\operatorname{diag}\{v_{1,t}^2,\dots,v_{d,t}^2\},\qquad \boldsymbol\Sigma_t=\boldsymbol U^{-1}\boldsymbol V_t\boldsymbol U^{-1\prime}$$</div>
+<p>ข้อจำกัดคือองค์ประกอบที่ไม่มีสหสัมพันธ์แบบไม่มีเงื่อนไขอาจยังมีสหสัมพันธ์แบบมีเงื่อนไข ซึ่งตัวแบบสมมติว่าเป็นศูนย์</p>
+<div class="callout warn">คู่มือนิยาม \(\boldsymbol U=\boldsymbol\Lambda^{-1/2}\boldsymbol O'\) แต่เมทริกซ์ <code>U.hat</code> ที่แสดงในคู่มือเป็นเมทริกซ์สมมาตร ซึ่งตรงกับ \(\boldsymbol O\boldsymbol\Lambda^{-1/2}\boldsymbol O'\) ทั้งสองแบบให้ \(\operatorname{Cov}(\boldsymbol z_t)=\boldsymbol I_d\) แต่ให้องค์ประกอบต่างกัน เซลล์นี้ใช้แบบสมมาตรเพื่อให้ผลตรงกับตัวเลขในคู่มือ</div>
+
+<h3>Dynamic orthogonal components (DOC)</h3>
+<p>การใช้ GARCH ตัวแปรเดียวกับแต่ละองค์ประกอบเหมาะสมเมื่อสหสัมพันธ์แบบมีเงื่อนไขและ cross-correlation ของค่ากำลังสองเป็นศูนย์ด้วย องค์ประกอบ \(\boldsymbol s_t\) ที่มีสมบัตินี้เรียกว่า <b>DOCs in volatility</b> ทดสอบด้วยค่าสถิติแบบ Ljung–Box</p>
+<div class="formula">$$Q_d^0(\boldsymbol s^2;K)=n\sum_{i&lt;j}\rho_{s_i^2,s_j^2}(0)^2+n(n+2)\sum_{h=1}^{K}\sum_{i\ne j}\frac{\rho_{s_i^2,s_j^2}(h)^2}{n-h}$$</div>
+<p>ภายใต้ \(H_0\) ค่าสถิตินี้มีการแจกแจงไคกำลังสองโดยประมาณ ที่มี \(d(d-1)/2+Kd(d-1)\) degrees of freedom จากนั้นหาเมทริกซ์ orthogonal \(\boldsymbol W\) ที่ทำให้ \(\boldsymbol s_t=\boldsymbol W\boldsymbol z_t\) ใกล้เคียง DOCs มากที่สุด แล้วใช้ \(\boldsymbol a_t=\boldsymbol M\boldsymbol s_t\) โดย \(\boldsymbol M=\boldsymbol U^{-1}\boldsymbol W'\) และ \(\boldsymbol\Sigma_t=\boldsymbol M\boldsymbol V_t\boldsymbol M'\)</p>
+<div class="rcell" data-title="O-GARCH และ DOC" data-h="560"><textarea>
+DOC.fit <- doc.garch(E = A, L = 4, c = 2.25)
+rbind(residuals = DOC.test(A^2, 5), PCA = DOC.test(DOC.fit$Z.hat^2, 5),
+     DOC = DOC.test(DOC.fit$S.hat^2, 5))
+DOC.fit$coef.pca; DOC.fit$coef.doc
+DOC.fit$W.hat; DOC.fit$M.hat
+plot4(DOC.fit$Sigma.pca)          # รูปชุดที่ 1: O-GARCH
+plot4(DOC.fit$Sigma.doc)          # รูปชุดที่ 2: DOC
+</textarea></div>
+<p>การทดสอบปฏิเสธ DOCs สำหรับ residual ของ VAR(1) และสำหรับองค์ประกอบหลัก แต่ไม่ปฏิเสธสำหรับองค์ประกอบ \(\hat{\boldsymbol s}_t\) (p-value 0.74 คู่มือรายงาน 0.727) สหสัมพันธ์แบบมีเงื่อนไขจาก O-GARCH ไม่สอดคล้องกับสหสัมพันธ์ย้อนหลังหกเดือน ส่วนของ DOC สอดคล้องกว่า ฟังก์ชัน <code>doc.garch()</code> ในสื่อนี้เขียนขึ้นใหม่ จึงให้ \(\hat{\boldsymbol W}\) ต่างจากคู่มือเล็กน้อย</p>
+
+<h3>Dynamic conditional correlation (DCC)</h3>
+<div class="formula">$$\sigma_{i,t}^2=\omega_i+\alpha_ia_{i,t-1}^2+\beta_i\sigma_{i,t-1}^2,\qquad \boldsymbol D_t=\operatorname{diag}\{\sigma_{1,t},\dots,\sigma_{d,t}\},\qquad \boldsymbol\varepsilon_t=\boldsymbol D_t^{-1}\boldsymbol a_t$$</div>
+<div class="formula">$$\boldsymbol Q_t=(1-\lambda)\boldsymbol\varepsilon_{t-1}\boldsymbol\varepsilon_{t-1}'+\lambda\boldsymbol Q_{t-1},\quad \boldsymbol R_t=\operatorname{diag}\{\boldsymbol Q_t\}^{-1/2}\boldsymbol Q_t\operatorname{diag}\{\boldsymbol Q_t\}^{-1/2},\quad \boldsymbol\Sigma_t=\boldsymbol D_t\boldsymbol R_t\boldsymbol D_t$$</div>
+<p>ขั้นแรกปรับ GARCH(1,1) กับแต่ละอนุกรม ขั้นที่สองใช้ EWMA กับ \(\boldsymbol\varepsilon_t\) เพื่อหาเมทริกซ์สหสัมพันธ์แบบมีเงื่อนไข \(\boldsymbol R_t\) ประมาณค่าสองขั้นนี้ด้วย quasi-maximum likelihood ได้อย่างคงเส้นคงวา ข้อจำกัดคือสหสัมพันธ์ทุกคู่มีค่าความคงอยู่เท่ากัน</p>
+<div class="rcell" data-title="Figure 3.17 DCC" data-h="560"><textarea>
+DCCe.fit <- fit.DCCe(theta.0 = 0.95, innov = A)
+DCCe.fit$coef; DCCe.fit$lambda
+plot4(DCCe.fit$Sigma.t)
+</textarea></div>
+
+<h3>การตรวจสอบตัวแบบ</h3>
+<p>Standardized residual คือ \(\hat{\boldsymbol\epsilon}_t=\hat{\boldsymbol\Sigma}_t^{-1/2}\boldsymbol a_t\) ถ้าตัวแบบเหมาะสม (1) ค่ากำลังสองไม่ควรมีสหสัมพันธ์ ตรวจด้วย Ljung–Box หลายตัวแปร และ (2) ผลคูณ \(\hat\epsilon_{it}\hat\epsilon_{jt}\) ไม่ควรมีสหสัมพันธ์ในตัว ข้อ (2) จำเป็น เพราะการทดสอบข้อ (1) ไม่ไวต่อการกำหนดสหสัมพันธ์แบบมีเงื่อนไขผิด</p>
+<div class="rcell" data-title="เปรียบเทียบสี่ตัวแบบ" data-h="200"><textarea>
+Sig <- list(EWMA = sigma.ewma(lambda = EWMA.param$lambda.hat, innov = A),
+     "O-GARCH" = DOC.fit$Sigma.pca, DOC = DOC.fit$Sigma.doc, DCC = DCCe.fit$Sigma.t)
+stdres <- function(S) t(sapply(seq_len(nrow(A)),
+     function(t) A[t, ] %*% matrix.sqrt.inv(S[, , t])))
+chk <- t(sapply(Sig, function(S) { e <- stdres(S)
+  a <- mLjungBox(e^2, 5); b <- mLjungBox(e[, 1]*e[, 2], 5)
+  c(Q_squares = a[[2]], p_squares = a[[4]], Q_product = b[[2]], p_product = b[[4]]) })); chk
+</textarea></div>
+<table class="t">
+<tr><th>ตัวแบบ</th><th>ค่ากำลังสอง (p-value ในคู่มือ)</th><th>ผลคูณ (p-value ในคู่มือ)</th><th>ข้อสรุป</th></tr>
+<tr><td>EWMA</td><td>0.153</td><td>0.006</td><td>ไม่อธิบายสหสัมพันธ์แบบมีเงื่อนไขเพียงพอ</td></tr>
+<tr><td>O-GARCH</td><td>0.058</td><td>ใกล้ 0</td><td>ไม่อธิบายสหสัมพันธ์แบบมีเงื่อนไขเพียงพอ</td></tr>
+<tr><td>DOC</td><td>0.543</td><td>0.106</td><td>ผ่านทั้งสองข้อ</td></tr>
+<tr><td>DCC</td><td>0.957</td><td>0.137</td><td>ผ่านทั้งสองข้อ</td></tr>
+</table>
+<p>ค่า p-value เป็นค่าประมาณ เพราะ standardized residual คำนวณจากพารามิเตอร์ที่ประมาณ</p>
+
+<h2>3.15 สรุป</h2>
+<ul>
+<li>ARMA อธิบายค่าเฉลี่ยแบบมีเงื่อนไข GARCH อธิบายความแปรปรวนแบบมีเงื่อนไข ใช้ร่วมกันได้</li>
+<li>\(a_t\) ของ GARCH ไม่มีสหสัมพันธ์แต่ไม่เป็นอิสระ และ \(a_t^2\) มี ACF แบบ ARMA</li>
+<li>\(\alpha+\beta\) กำหนดความคงอยู่ของความผันผวน</li>
+<li>ผลตอบแทนหุ้นมักต้องใช้ noise ที่มีหางหนา เช่น \(t\) และอาจมี leverage effect</li>
+<li>GARCH ให้ช่วงพยากรณ์ที่เปลี่ยนตามความผันผวนปัจจุบัน</li>
+<li>กรณีหลายตัวแปร ต้องตรวจทั้งค่ากำลังสองและผลคูณของ standardized residual</li>
+</ul>
+
+<h2>ปฏิบัติการ R</h2>
+<p>แต่ละข้อมีเซลล์สำหรับเขียนโค้ดและคำตอบ คำตอบที่เป็นข้อความให้เขียนเป็นคอมเมนต์โดยขึ้นต้นบรรทัดด้วย <code>#</code></p>
+<div class="ex"><b>ปฏิบัติการ 3.1</b> (Problem 1–4) ใช้อัตราตั๋วเงินคลังรายไตรมาสจาก <code>USMacroG</code> (แทน <code>TbGdpPi.csv</code>) (ก) ตรวจความนิ่งของอนุกรมและผลต่าง (ข) ปรับ AR(1)+GARCH(1,1) กับอนุกรมที่นิ่ง เขียนตัวแบบ และตรวจ residual (ค) ทำซ้ำกับผลต่างของ log มีข้อดีอย่างไร
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 3.1" data-save="L3.1" data-h="480"><textarea>
+Tbill <- as.numeric(USMacroG[, "tbill"]); Tbill.diff <- diff(Tbill)
+# ฟังก์ชันที่ใช้ได้: adf.test(), kpss.test(), garch_fit(..., arma = , garch = ), garch_check()
+# residuals(fit) ให้ ordinary residual และ residuals(fit, standardize = TRUE) ให้ standardized residual
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 3.2</b> (Problem 5–6) ตัวแบบ GARCH-in-Mean (GARCH-M) \(Y_t=\mu+\delta\sigma_t+a_t\) ใช้ความผันผวนเป็นตัวแปรถดถอย \(\delta\) คือ risk premium ปรับตัวแบบกับผลตอบแทน S&amp;P 500 (แทนข้อมูลหุ้น GoPro ที่ไม่มีในสื่อนี้) และทดสอบ \(H_0:\delta=0\) เทียบกับ \(H_1:\delta>0\)
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 3.2" data-save="L3.2" data-h="360"><textarea>
+x <- 100*SP500$r500[805:1804]            # 1,000 วันก่อน Black Monday หน่วยร้อยละ
+# garch_fit(..., archm = TRUE) เพิ่มพจน์ delta*sigma_t โดย delta แสดงในชื่อ archm
+</textarea></div></div>
+
+<div class="ex"><b>ปฏิบัติการ 3.3</b> (Problem 7–10) ใช้ผลต่างของอัตราตั๋วเงินคลังและเงินเฟ้อ (ก) มี conditional heteroskedasticity ร่วมกันหรือไม่ (ข) ประมาณ \(\lambda\) ของ EWMA และตรวจ standardized residual (ค) ทดสอบ DOCs in volatility ควรใช้ตัวแบบร่วมหรือแยก
+<div class="rcell" data-title="พื้นที่ทำปฏิบัติการ 3.3" data-save="L3.3" data-h="360"><textarea>
+TbPi <- na.omit(cbind(r = as.numeric(USMacroG[, "tbill"]),
+                      pi = as.numeric(USMacroG[, "inflation"])))
+TbPi.diff <- apply(TbPi, 2, diff)
+E0 <- scale(TbPi.diff, scale = FALSE)    # ลบค่าเฉลี่ย
+# ฟังก์ชันที่ใช้ได้: mLjungBox(), est.ewma(innov = ), sigma.ewma(lambda = , innov = ),
+#                 matrix.sqrt.inv(), DOC.test()
+</textarea></div></div>
+
+<h2>แบบฝึกหัด</h2>
+<div class="ex"><b>แบบฝึกหัด 3.A</b> (ข้อ 1–2) (ก) ให้ \(Z\sim N(0,1)\) แสดงว่า \(E|Z|=\sqrt{2/\pi}\) (ข) ให้ \(f_X(x)=1/4\) เมื่อ \(|x|&lt;1\) และ \(f_X(x)=1/(4x^2)\) เมื่อ \(|x|\ge1\) แสดงว่า \(f_X\) เป็นฟังก์ชันความหนาแน่น แต่ \(X\) ไม่มีค่าคาดหมาย
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.A" data-save="3.A" data-h="360"><textarea>
+# เขียนวิธีทำเป็นคอมเมนต์ และตรวจค่าปริพันธ์ด้วย integrate() ได้
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.B</b> (ข้อ 3) ให้ \(\epsilon_t\) เป็น i.i.d. WN(0,1), \(a_t=\epsilon_t\sqrt{1+0.35a_{t-1}^2}\) และ \(y_t=3+0.72y_{t-1}+a_t\) หาค่าเฉลี่ย ความแปรปรวน และ ACF ของ \(y_t\) และ ACF ของ \(a_t^2\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.B" data-save="3.B" data-h="360"><textarea>
+# เขียนวิธีทำเป็นคอมเมนต์ และตรวจคำตอบด้วยการจำลองจาก garch_sim(n, omega, alpha)$a
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.C</b> (ข้อ 4) AR(1)+ARCH(1) มี \(\mu=0.4\), \(\phi=0.45\), \(\omega=1\), \(\alpha=0.3\) หา \(E(y_2\mid y_1=1,y_0=0.2)\) และ \(\operatorname{Var}(y_2\mid y_1=1,y_0=0.2)\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.C" data-save="3.C" data-h="360"><textarea>
+# ใช้ R เป็นเครื่องคิดเลข หรือเขียนวิธีทำเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.D</b> (ข้อ 5) \(a_t=\epsilon_t\sqrt{7+a_{t-1}^2/2}\) และ \(Y_t=2+0.67Y_{t-1}+a_t\) หาค่าเฉลี่ยและ ACF ของ \(Y_t\) และ ACF ของ \(a_t\) และ \(a_t^2\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.D" data-save="3.D" data-h="360"><textarea>
+# ใช้ R เป็นเครื่องคิดเลข หรือเขียนวิธีทำเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.E</b> (ข้อ 6) ตัวแบบ GARCH-M \(Y_t=\beta_0+\beta_1X_t+\delta\sigma_t+a_t\), \(a_t=\epsilon_t\sqrt{1+0.5a_{t-1}^2}\), \(\beta_0=0.06\), \(\beta_1=0.35\), \(\delta=0.22\) (ก) หา \(E(Y_t\mid X_t=0.1,a_{t-1}=0.6)\) (ข) หา \(\operatorname{Var}(Y_t\mid X_t=0.1,a_{t-1}=0.6)\) (ค) การแจกแจงแบบมีเงื่อนไขเป็นปกติหรือไม่ (ง) การแจกแจงแบบไม่มีเงื่อนไขเป็นปกติหรือไม่
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.E" data-save="3.E" data-h="360"><textarea>
+# ใช้ R เป็นเครื่องคิดเลข หรือเขียนวิธีทำเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.F</b> (ข้อ 7) \(a_t=\sigma_t\epsilon_t\), \(\sigma_t^2=2+0.3a_{t-1}^2\), \(y_t=2+0.6y_{t-1}+a_t\) และ \(\epsilon_t\) เป็น Gaussian WN(0,1) ระบุชนิดของ \(a_t\) และ \(y_t\) การแจกแจงของ \(a_t\) และ ACF ของ \(a_t\), \(a_t^2\), \(y_t\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.F" data-save="3.F" data-h="360"><textarea>
+# ใช้ R เป็นเครื่องคิดเลข หรือเขียนวิธีทำเป็นคอมเมนต์
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.G</b> (ข้อ 8) ในวัน Black Monday ผลตอบแทนของ S&amp;P 500 เท่ากับ −22.8% ใช้ข้อมูลสองปีก่อนหน้า (506 วัน) ปรับ AR(1)+GARCH(1,1) ที่มี noise แบบ \(t\) (ก) คำนวณความน่าจะเป็นแบบมีเงื่อนไขที่ผลตอบแทนไม่เกิน −0.228 (ข) ตรวจ standardized residual (ค) AR(1)+ARCH(1) เพียงพอหรือไม่ (ง) AR(1) ที่มี Gaussian noise เพียงพอหรือไม่
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.G" data-save="3.G" data-h="420"><textarea>
+returnBlMon <- SP500$r500[1805]
+x <- SP500$r500[(1804 - 2*253 + 1):1804]
+ts.plot(c(x, returnBlMon), ylab = "return")
+# ฟังก์ชันที่ใช้ได้: garch_fit(..., dist = "std"), garch_forecast(fit, 1), garch_check(), arima()
+# noise แบบ t ใน garch_fit() ปรับให้มีความแปรปรวน 1 ต้องคูณด้วย sqrt(nu/(nu - 2)) ก่อนใช้ pt()
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.H</b> (ข้อ 9) ใช้อัตราผลตอบแทนอายุสองเดือน (<code>Irates</code> คอลัมน์ที่ 2) แปลง log แล้วหาผลต่าง ปรับ AR(1)+GARCH(1,1) ที่มี noise แบบ \(t\) รายงานค่าประมาณ และ ACF ที่ประมาณได้ของ \(\Delta r_t\), \(a_t\) และ \(a_t^2\)
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.H" data-save="3.H" data-h="360"><textarea>
+r <- log(as.numeric(Irates[, 2])); diffr <- diff(r)
+plot(diffr, type = "l")
+</textarea></div></div>
+
+<div class="ex"><b>แบบฝึกหัด 3.I</b> (ข้อ 10) ใช้ผลตอบแทนรายวันของ S&amp;P 500 (คู่มือดาวน์โหลดข้อมูล ค.ศ. 2005–2014 สื่อนี้ใช้ <code>SP500</code> ค.ศ. 1981–1991) (ก) ทดสอบสหสัมพันธ์และ ARCH effect (ข) ปรับ ARCH และ GARCH(1,1) ที่มี Gaussian noise (ค) ตรวจตัวแบบด้วย 20 lag (ง) ตัวแบบนิ่งหรือไม่ (จ) พยากรณ์ 10 วัน
+<div class="rcell" data-title="พื้นที่ทำแบบฝึกหัด 3.I" data-save="3.I" data-h="420"><textarea>
+y <- 100*SP500$r500                      # หน่วยร้อยละ
+# ฟังก์ชันที่ใช้ได้: Box.test(), garch_fit(), garch_check(fit, 20), garch_forecast(fit, 10)
+</textarea></div></div>
