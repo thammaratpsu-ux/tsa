@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSA 1-3 [student]</title>
+<meta name="description" content="สื่อการสอนเชิงโต้ตอบ ตัวแบบอนุกรมเวลาด้วย R ตั้งแต่ ARIMA ถึง GARCH รันโค้ด R ในเบราว์เซอร์ พร้อมแบบฝึกหัด">
+<meta property="og:type" content="website">
+<meta property="og:title" content="TSA 1-3 [student]">
+<meta property="og:description" content="สื่อการสอนเชิงโต้ตอบ ตัวแบบอนุกรมเวลาด้วย R ตั้งแต่ ARIMA ถึง GARCH รันโค้ด R ในเบราว์เซอร์ พร้อมแบบฝึกหัด">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<style>
+:root{--bg:#f7f6f2;--panel:#ffffff;--ink:#1d232b;--muted:#5d6670;--line:#e3e0d8;--accent:#1f5f8b;--accent-soft:#e6eff6;--code:#f2f1ec;--ok:#2f7d4f;--warn:#9a5b00;--err:#b3261e;--mark:#fff4d6;
+--sans:"IBM Plex Sans Thai",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#14171b;--panel:#1b1f24;--ink:#e6e8ea;--muted:#9aa3ad;--line:#2c3239;--accent:#7ab3dd;--accent-soft:#1f2c38;--code:#20252b;--ok:#6cc18d;--warn:#e0a54a;--err:#f08b84;--mark:#3a331d}}
+:root[data-theme=dark]{--bg:#14171b;--panel:#1b1f24;--ink:#e6e8ea;--muted:#9aa3ad;--line:#2c3239;--accent:#7ab3dd;--accent-soft:#1f2c38;--code:#20252b;--ok:#6cc18d;--warn:#e0a54a;--err:#f08b84;--mark:#3a331d}:root[data-theme=light]{--bg:#f7f6f2;--panel:#ffffff;--ink:#1d232b;--muted:#5d6670;--line:#e3e0d8;--accent:#1f5f8b;--accent-soft:#e6eff6;--code:#f2f1ec;--ok:#2f7d4f;--warn:#9a5b00;--err:#b3261e;--mark:#fff4d6;
+}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.75 var(--sans)}
+a{color:var(--accent)}code{font-family:var(--mono);font-size:.9em;background:var(--code);padding:.05em .35em;border-radius:4px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.shell{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line);background:var(--panel);padding:22px 18px}
+.brand{font-weight:700;font-size:17px;line-height:1.35;margin:0 0 4px}
+.brand small{display:block;font-weight:400;color:var(--muted);font-size:13px;margin-top:4px}
+.engine{display:flex;align-items:center;gap:8px;margin:16px 0 18px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px;color:var(--muted)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none}
+.engine.ready .dot{background:var(--ok)}.engine.fail .dot{background:var(--err)}
+.nav{list-style:none;margin:0;padding:0}
+.nav a{display:block;padding:8px 10px;border-radius:7px;text-decoration:none;color:var(--ink);font-size:15px;line-height:1.4}
+.nav a small{display:block;color:var(--muted);font-size:12.5px}
+.nav a:hover{background:var(--accent-soft)}.nav a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+@media (max-width:860px){.shell{grid-template-columns:1fr}.side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}.nav{display:flex;flex-wrap:wrap;gap:4px}.nav a small{display:none}}
+</style>
+<div class="shell">
+<aside class="side">
+  <p class="brand">TSA 1-3 [student]<small>ตัวแบบอนุกรมเวลาด้วย R<br>สื่อการสอนเชิงโต้ตอบ</small></p>
+  <div class="engine" id="engine"><span class="dot"></span><span id="engineText">กำลังโหลด R (webR)…</span></div>
+  <ul class="nav" id="nav">
+    <li><a href="#home">หน้าแรก<small>วิธีใช้และชุดข้อมูล</small></a></li>
+    <li><a href="#tsa1">TSA 1<small>พื้นฐานตัวแบบอนุกรมเวลา</small></a></li>
+    <li><a href="#tsa2">TSA 2<small>หัวข้อเพิ่มเติม</small></a></li>
+    <li><a href="#tsa3">TSA 3<small>ตัวแบบ GARCH</small></a></li>
+  </ul>
+</aside>
+<main id="main"></main>
+</div>
+
+<style>
+main{padding:34px clamp(18px,4vw,56px) 80px;max-width:980px;width:100%;min-width:0}
+main h1{font-size:30px;line-height:1.3;margin:0 0 6px}
+main h2{font-size:22px;margin:42px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
+main h3{font-size:18px;margin:26px 0 6px}
+.lede{color:var(--muted);font-size:17px;margin:0 0 18px}
+.objectives{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:18px 0}
+.objectives b{display:block;margin-bottom:4px}
+.objectives ul{margin:0;padding-left:20px}
+.objectives li b{display:inline}
+.callout{border-left:4px solid var(--accent);background:var(--accent-soft);padding:10px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+.callout.warn{border-color:var(--warn);background:var(--mark)}
+.formula{overflow-x:auto;padding:4px 0}
+table.t{border-collapse:collapse;margin:12px 0;font-size:15px;display:block;overflow-x:auto}
+table.t th,table.t td{border:1px solid var(--line);padding:6px 10px;text-align:left}
+table.t th{background:var(--panel)}
+.chapnav{display:flex;justify-content:space-between;gap:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+.chapnav a{text-decoration:none;font-weight:600}
+.runall{font:inherit;font-size:14px;border:1px solid var(--accent);color:var(--accent);background:transparent;border-radius:7px;padding:6px 12px;cursor:pointer}
+.runall:disabled{opacity:.5;cursor:default}
+.ex{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:16px 0}
+.ex>b{color:var(--accent)}
+.rcell[data-save]{border-color:var(--accent)}.rcell[data-save] textarea{min-height:150px}
+</style>
+
+<style>
+.rcell{border:1px solid var(--line);border-radius:10px;background:var(--panel);margin:18px 0;overflow:hidden}
+.rcell .bar{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--muted)}
+.rcell .bar .ttl{flex:1;font-weight:600;color:var(--ink)}
+.rcell button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer}
+.rcell button.run{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){.rcell button.run{color:#0f1418}}
+.rcell button:disabled{opacity:.5;cursor:default}
+.rcell textarea{display:block;width:100%;border:0;resize:vertical;background:var(--code);color:var(--ink);font:14px/1.6 var(--mono);padding:10px 12px;outline:none;tab-size:2;white-space:pre;overflow-x:auto}
+.rcell .params{display:flex;flex-wrap:wrap;gap:6px 22px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:14px}
+.rcell .params label{display:flex;align-items:center;gap:8px}
+.rcell .params output{font-family:var(--mono);min-width:3.5em}
+.rcell .out{padding:0 12px}
+.rcell .out:empty{display:none}
+.rcell pre{margin:10px 0;font:13px/1.5 var(--mono);white-space:pre;overflow-x:auto}
+.rcell pre.err{color:var(--err)}.rcell pre.msg{color:var(--warn)}
+.rcell canvas{display:block;max-width:100%;height:auto;margin:10px auto;background:#fff;border-radius:4px}
+.rcell .hint{font-size:12px;color:var(--muted);padding:4px 12px 8px}
+</style>
+
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
+<script src="assets/prelude.js"></script>
+<script type="module" src="assets/app.js"></script>
+</body>
+</html>
